@@ -281,3 +281,12 @@ input[type=text]:focus { border-color: var(--primaria); }
   font-weight: 800; padding: 10px 16px; border-radius: 999px; transition: all .25s; z-index: 40; pointer-events: none; }
 #toast.mostra { opacity: 1; transform: translate(-50%, 0); }
 .jogador { animation: none; }
+.vez-de-falar { border: 2px solid rgba(46,229,157,.45); }
+.falando-agora { margin-top: 10px; }
+.falando-agora .avatar { box-shadow: 0 0 0 4px var(--verde), 0 0 24px rgba(46,229,157,.6); animation: pulsa 1.6s infinite; }
+.ordem span.ja-falou { text-decoration: line-through; opacity: .6; }
+.ordem span.fora { opacity: .35; }
+.tile.falando { outline: 3px solid var(--verde); box-shadow: 0 0 18px rgba(46,229,157,.7); }
+.falando-agora { display: flex; justify-content: center; }
+.vez-de-falar .nome-grande { font-size: 34px; font-weight: 900; margin: 10px 0 4px; }
+.vez-de-falar > .ajuda:last-child { color: var(--suave); }

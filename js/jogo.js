@@ -190,7 +190,7 @@
     estado.r = {
       palavra: p.palavra, categoria: c.id, dicas: p.dicas, dicasPorImpostor,
       impostores, nImp: impostores.length, participantes: ativos, ordem,
-      idxRevelar: 0, revelado: false, prontos: [],
+      idxRevelar: 0, revelado: false, prontos: [], vez: 0, volta: 1,
       votos: {}, idxVoto: 0, votando: false, selecao: [],
       acusados: [], pegos: [], empate: false, contagem: {},
       chutes: {}, idxChute: 0, opcoesChute: {}, chuteAberto: false,
@@ -202,8 +202,24 @@
 
   function irParaDiscussao() {
     estado.fase = "discussao";
+    estado.r.vez = -1; estado.r.volta = 1;
+    avancarFala();
     resetarTimer();
     if (online() && estado.config.tempo > 0) iniciarTimer();
+  }
+
+  // Passa a vez de falar a dica para o próximo da ordem (pula quem está desconectado)
+  function avancarFala() {
+    const r = estado.r;
+    let v = r.vez + 1;
+    while (v < r.ordem.length && !estaOnline(r.ordem[v])) v++;
+    r.vez = v; // r.vez === r.ordem.length => todos já falaram nesta volta
+  }
+
+  function novaVoltaDeDicas() {
+    const r = estado.r;
+    r.volta++; r.vez = -1;
+    avancarFala();
   }
 
   function irParaVotacao() {
@@ -290,7 +306,10 @@
   function aplicarAcaoJogador(id, m) {
     const r = estado.r;
     if (!r || !r.participantes.includes(id) || !m) return;
-    if (m.t === "pronto" && estado.fase === "revelar") {
+    if (m.t === "falei" && estado.fase === "discussao") {
+      if (r.ordem[r.vez] !== id) return;
+      avancarFala();
+    } else if (m.t === "pronto" && estado.fase === "revelar") {
       if (!r.prontos.includes(id)) r.prontos.push(id);
     } else if (m.t === "voto" && estado.fase === "votacao" && !r.votos[id]) {
       const lista = [...new Set(Array.isArray(m.lista) ? m.lista : [])].filter(x => x !== id && r.participantes.includes(x));
@@ -695,6 +714,15 @@
     const p = v.play();
     if (p && p.catch) p.catch(() => { $("#btSom").hidden = false; });
   }
+  function destacarQuemFala() {
+    const tiles = document.querySelectorAll("#palcoVideos .tile");
+    if (!tiles.length) return;
+    const r = estado.r;
+    const id = estado.fase === "discussao" && r && r.ordem ? r.ordem[r.vez] : null;
+    const j = id && estado.jogadores.find(x => x.id === id);
+    const alvo = j ? (id === net.meuId ? "eu" : j.peer) : null;
+    tiles.forEach(t => t.classList.toggle("falando", !!alvo && t.dataset.peer === alvo));
+  }
   function removerTile(peerId) {
     const t = document.querySelector(`#palcoVideos .tile[data-peer="${CSS.escape(peerId)}"]`);
     if (t) t.remove();
@@ -746,6 +774,7 @@
       html = telaDoJogo();
     }
     app.innerHTML = html;
+    destacarQuemFala();
     const r = estado.r;
     const chave = [ui.tela, estado.fase, estado.rodada, r && r.idxRevelar, r && r.idxVoto, r && r.idxChute].join("|");
     if (chave !== ui.chaveTela) { ui.chaveTela = chave; window.scrollTo({ top: 0 }); if (estado.fase === "final") confete(); }
@@ -1054,18 +1083,51 @@
 
   function telaDiscussao() {
     const r = estado.r;
-    const primeiro = r.ordem[0];
+    if (r.vez === undefined) { r.vez = 0; r.volta = 1; }
     const temTempo = estado.config.tempo > 0;
     const controla = souAnfitriao();
     const rest = restanteTimer();
+    const terminou = r.vez >= r.ordem.length;
+    const atual = r.ordem[r.vez];
+    const proximo = (() => { for (let v = r.vez + 1; v < r.ordem.length; v++) if (estaOnline(r.ordem[v])) return r.ordem[v]; return null; })();
+    const souEu = online() && atual === net.meuId;
+
+    let vez;
+    if (!terminou) {
+      let botoes;
+      if (!online()) {
+        botoes = `<button class="btn primario grande" data-acao="prox-fala">${proximo ? `✅ Falou! Passar para ${esc(nomeDe(proximo))}` : "✅ Falou! Todos já falaram"}</button>`;
+      } else if (souEu) {
+        botoes = `<button class="btn verde grande" data-acao="o-falei">✅ Já falei minha dica${proximo ? ` — passar para ${esc(nomeDe(proximo))}` : ""}</button>`;
+      } else {
+        botoes = `${controla ? `<button class="btn fantasma" data-acao="prox-fala">⏭ Passar a vez de ${esc(nomeDe(atual))}</button>` : ""}`;
+      }
+      vez = `<section class="cartao vez-de-falar">
+          <p class="ajuda" style="margin:0">${r.volta > 1 ? `${r.volta}ª volta de dicas · ` : ""}Vez de falar a dica</p>
+          <div class="falando-agora">${avatar(atual, true)}</div>
+          <div class="nome-grande">${souEu ? "É a SUA vez! 🎤" : esc(nomeDe(atual))}</div>
+          <p class="subtitulo">${souEu ? "Fale uma palavra ou frase sobre a palavra secreta — sem entregar demais!" : "Fala <b>uma palavra ou frase</b> sobre a palavra secreta."}</p>
+          <div class="acoes">${botoes}</div>
+          ${proximo && !(!online()) && !souEu ? `<p class="ajuda" style="color:var(--suave)">Depois: ${esc(nomeDe(proximo))}</p>` : ""}
+        </section>`;
+    } else {
+      vez = `<section class="cartao vez-de-falar">
+          <div class="resultado-titulo vitoria">🗣️ Todo mundo falou!</div>
+          <p>Discutam: quem deu a dica mais estranha? Quem é o impostor?</p>
+          ${controla ? `<div class="acoes">
+            <button class="btn primario grande" data-acao="ir-votacao">🗳️ Ir para a votação</button>
+            <button class="btn fantasma" data-acao="nova-volta">🔁 Mais uma volta de dicas</button>
+          </div>` : aguardando("O anfitrião vai abrir a votação…")}
+        </section>`;
+    }
+
     return `${barraRodada()}
       <div class="centro">
+        ${vez}
         <section class="cartao">
-          <h2 style="justify-content:center">🗣️ Hora das pistas!</h2>
-          <p>Cada um fala <b>uma palavra ou frase</b> relacionada à palavra secreta, na ordem de entrada no jogo. Depois discutam quem é o impostor.</p>
-          <div class="destaque">${avatar(primeiro)} ${esc(nomeDe(primeiro))} começa</div>
-          <div class="ordem">${r.ordem.map((id, i) => `<span class="${i === 0 ? "primeiro" : ""}">${i + 1}. ${esc(nomeDe(id))}</span>`).join("")}</div>
-          <p class="ajuda">🎭 ${nImp(r)} impostor${nImp(r) > 1 ? "es" : ""} nesta rodada</p>
+          <h2 style="justify-content:center">📋 Ordem de falar</h2>
+          <div class="ordem">${r.ordem.map((id, i) => `<span class="${i === r.vez ? "primeiro" : ""} ${i < r.vez ? "ja-falou" : ""} ${estaOnline(id) ? "" : "fora"}">${i < r.vez ? "✓" : i + 1 + "."} ${esc(nomeDe(id))}</span>`).join("")}</div>
+          <p class="ajuda">🎭 ${nImp(r)} impostor${nImp(r) > 1 ? "es" : ""} nesta rodada — e ${nImp(r) > 1 ? "eles não sabem" : "ele não sabe"} a palavra!</p>
           ${online() && r.minha && !r.minha.espectador ? `<details class="relembrar"><summary>🤫 Relembrar minha carta</summary>${cartaHTML(r.minha)}</details>` : ""}
         </section>
         ${temTempo ? `<section class="cartao">
@@ -1074,7 +1136,7 @@
             <button class="btn" id="btTimer" data-acao="timer">${textoBotaoTimer()}</button>
             <button class="btn fantasma" data-acao="timer-reset">↺ Reiniciar</button>
           </div>` : ""}</section>` : ""}
-        ${controla ? `<div class="acoes"><button class="btn primario grande" data-acao="ir-votacao">🗳️ Ir para a votação</button></div>` : aguardando("O anfitrião abre a votação quando todos tiverem falado.")}
+        ${controla && !terminou ? `<div class="acoes"><button class="btn fantasma" data-acao="ir-votacao">🗳️ Pular para a votação</button></div>` : ""}
       </div>${rodape()}`;
   }
 
@@ -1372,7 +1434,7 @@
   });
 
   // Ações que um convidado (online) pode fazer no próprio aparelho
-  const ACOES_CONVIDADO = new Set(["o-ver", "o-pronto", "o-sel", "o-votar", "o-chutar", "ajuda", "fechar-modal", "confirmar-ok",
+  const ACOES_CONVIDADO = new Set(["o-ver", "o-pronto", "o-falei", "o-sel", "o-votar", "o-chutar", "ajuda", "fechar-modal", "confirmar-ok",
     "compartilhar", "copiar", "sair-online", "tela-criar", "tela-entrar", "voltar"]);
 
   document.addEventListener("click", e => {
@@ -1481,6 +1543,9 @@
 
       // --- fluxo da rodada (anfitrião / modo local) ---
       case "o-discussao": if (estado.fase === "revelar") irParaDiscussao(); break;
+      case "o-falei": acaoJogador({ t: "falei" }); vibrar(30); return;
+      case "prox-fala": if (estado.fase === "discussao") avancarFala(); break;
+      case "nova-volta": if (estado.fase === "discussao") novaVoltaDeDicas(); break;
       case "timer":
         if (estado.timer.rodando) pausarTimer(); else iniciarTimer();
         break;
