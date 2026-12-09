@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="20%" r="90%">
+      <stop offset="0" stop-color="#4a33a8"/><stop offset="1" stop-color="#14102a"/>
+    </radialGradient>
+    <linearGradient id="m" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff3d6e"/><stop offset=".6" stop-color="#ff7a59"/><stop offset="1" stop-color="#ffd23f"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <!-- chapéu de detetive -->
+  <path d="M136 214 Q256 182 376 214 L360 228 Q256 206 152 228 Z" fill="#0d0a1f"/>
+  <path d="M178 212 Q186 120 256 112 Q326 120 334 212 Q256 196 178 212 Z" fill="#0d0a1f"/>
+  <path d="M182 196 Q256 180 330 196 L332 210 Q256 194 180 210 Z" fill="#ff3d6e"/>
+  <!-- máscara -->
+  <path d="M110 268 Q118 236 168 236 Q220 236 256 256 Q292 236 344 236 Q394 236 402 268 Q410 330 352 344 Q300 354 256 318 Q212 354 160 344 Q102 330 110 268 Z" fill="url(#m)"/>
+  <ellipse cx="186" cy="286" rx="36" ry="22" fill="#14102a"/>
+  <ellipse cx="326" cy="286" rx="36" ry="22" fill="#14102a"/>
+  <circle cx="196" cy="284" r="8" fill="#fff"/>
+  <circle cx="336" cy="284" r="8" fill="#fff"/>
+  <!-- interrogação -->
+  <text x="256" y="452" text-anchor="middle" font-family="Arial Black, Arial, sans-serif" font-weight="900" font-size="96" fill="#ffd23f">?</text>
+</svg>

@@ -29,6 +29,13 @@ São mais de 500 palavras em 18 temas: Lugares, Alimentos, Animais, Profissões,
 Cada palavra tem várias dicas, e elas são sorteadas a cada rodada.
 Para adicionar palavras, edite `js/palavras.js` no formato `"Palavra: dica1, dica2, dica3"`.
 
+## Instalar no celular (como app)
+Ao abrir o site no celular aparece o convite **“Instale o Impostor 📲”**:
+- **Android (Chrome):** toque em **Instalar**. O ícone vai para a tela inicial e o jogo abre em tela cheia.
+- **iPhone (Safari):** toque em **Compartilhar** e depois em **Adicionar à Tela de Início**.
+
+Também tem o link **📲 Instalar no celular** no rodapé. Depois de instalado, o modo “num celular só” funciona até sem internet.
+
 ## Publicar no GitHub Pages
 1. Coloque os arquivos na branch `main`.
 2. No repositório, abra **Settings → Pages**.

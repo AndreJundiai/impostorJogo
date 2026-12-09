@@ -1022,7 +1022,7 @@
   function rodape() {
     const sair = online() ? `<button data-acao="sair-online">${net.anfitriao ? "Encerrar sala" : "Sair da sala"}</button>`
       : (estado.fase !== "lobby" ? `<button data-acao="sair">Encerrar partida</button>` : "");
-    return `<p class="rodape"><button data-acao="ajuda">Como jogar</button> · ${TOTAL_PALAVRAS} palavras em ${BANCO.length} temas
+    return `<p class="rodape"><button data-acao="ajuda">Como jogar</button><span class="so-instalavel"> · <button data-instalar="abrir">📲 Instalar no celular</button></span> · ${TOTAL_PALAVRAS} palavras em ${BANCO.length} temas
       ${sair ? " · " + sair : ""}</p>`;
   }
 
