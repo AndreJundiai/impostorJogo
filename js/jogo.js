@@ -1126,7 +1126,16 @@
         ${vez}
         <section class="cartao">
           <h2 style="justify-content:center">📋 Ordem de falar</h2>
-          <div class="ordem">${r.ordem.map((id, i) => `<span class="${i === r.vez ? "primeiro" : ""} ${i < r.vez ? "ja-falou" : ""} ${estaOnline(id) ? "" : "fora"}">${i < r.vez ? "✓" : i + 1 + "."} ${esc(nomeDe(id))}</span>`).join("")}</div>
+          <ol class="fila-fala">${r.ordem.map((id, i) => {
+            let cls, st;
+            if (!estaOnline(id)) { cls = "fora"; st = "⚪ Saiu"; }
+            else if (i < r.vez) { cls = "feito"; st = "✅ Já falou"; }
+            else if (i === r.vez) { cls = "agora"; st = "🎤 FALANDO AGORA"; }
+            else if (id === proximo) { cls = "proximo"; st = "⏭ Próximo"; }
+            else { cls = "espera"; st = "⏳ Aguardando"; }
+            const eu = online() && id === net.meuId ? " <small>(você)</small>" : "";
+            return `<li class="${cls}"><span class="num">${i + 1}º</span>${avatar(id)}<span class="nm">${esc(nomeDe(id))}${eu}</span><span class="st">${st}</span></li>`;
+          }).join("")}</ol>
           <p class="ajuda">🎭 ${nImp(r)} impostor${nImp(r) > 1 ? "es" : ""} nesta rodada — e ${nImp(r) > 1 ? "eles não sabem" : "ele não sabe"} a palavra!</p>
           ${online() && r.minha && !r.minha.espectador ? `<details class="relembrar"><summary>🤫 Relembrar minha carta</summary>${cartaHTML(r.minha)}</details>` : ""}
         </section>
