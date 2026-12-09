@@ -180,8 +180,8 @@
     const impostores = sortearImpostores(k, ativos, anteriores);
     impostores.forEach(id => { jog(id).vezesImpostor++; });
     const { c, p } = sortearPalavra();
-    const inicio = Math.floor(Math.random() * ativos.length);
-    const ordem = ativos.slice(inicio).concat(ativos.slice(0, inicio));
+    // A ordem é a ordem de entrada no jogo: quem entrou primeiro vê a carta e fala primeiro
+    const ordem = ativos.slice();
     // Dicas dinâmicas: cada impostor recebe dicas sorteadas na hora
     const dicasPorImpostor = {};
     impostores.forEach(id => { dicasPorImpostor[id] = embaralhar(p.dicas).slice(0, estado.config.dicas); });
@@ -1062,7 +1062,7 @@
       <div class="centro">
         <section class="cartao">
           <h2 style="justify-content:center">🗣️ Hora das pistas!</h2>
-          <p>Cada um fala <b>uma palavra ou frase</b> relacionada à palavra secreta, na ordem abaixo. Depois discutam quem é o impostor.</p>
+          <p>Cada um fala <b>uma palavra ou frase</b> relacionada à palavra secreta, na ordem de entrada no jogo. Depois discutam quem é o impostor.</p>
           <div class="destaque">${avatar(primeiro)} ${esc(nomeDe(primeiro))} começa</div>
           <div class="ordem">${r.ordem.map((id, i) => `<span class="${i === 0 ? "primeiro" : ""}">${i + 1}. ${esc(nomeDe(id))}</span>`).join("")}</div>
           <p class="ajuda">🎭 ${nImp(r)} impostor${nImp(r) > 1 ? "es" : ""} nesta rodada</p>
@@ -1294,7 +1294,8 @@
         <li><b>Online com vídeo:</b> alguém cria a sala e manda o código ou o link. Cada um entra pelo seu celular, já com câmera e microfone ligados.</li>
         <li><b>Num celular só:</b> cada pessoa digita o nome e vocês passam o celular. Dá para entrar mais gente entre as rodadas.</li>
         <li><b>Configurem</b> quantos impostores, quantas rodadas, temas e dicas.</li>
-        <li><b>Cartas:</b> cada um vê sua palavra secreta em segredo. O impostor só vê o tema e uma dica vaga.</li>
+        <li><b>Cartas:</b> todo mundo recebe a mesma palavra secreta, menos o impostor, que <b>não sabe a palavra</b> (só o tema e, se quiserem, uma dica vaga).</li>
+        <li><b>Ordem:</b> a ordem de entrada no jogo é a ordem para ver a carta e para falar.</li>
         <li><b>Pistas:</b> na ordem, cada um fala uma palavra relacionada. Nada muito óbvio, senão o impostor descobre!</li>
         <li><b>Votação:</b> secreta (no celular) ou em grupo levantando as mãos.</li>
         <li><b>Redenção:</b> impostor descoberto pode chutar a palavra para ganhar pontos.</li>
