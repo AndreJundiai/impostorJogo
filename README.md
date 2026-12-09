@@ -11,7 +11,7 @@ Jogo de festa com dois modos:
 2. **Configurações:** quantidade de impostores, número de rodadas, temas, quantidade de dicas (0 a 3), tempo de discussão e tipo de votação (secreta no celular ou em grupo).
 3. **Revelação:** o celular passa de mão em mão e cada um vê a sua carta em segredo.
 4. **Pistas:** na ordem sorteada, cada um fala uma palavra relacionada.
-5. **Votação** e **redenção:** o impostor descoberto pode **escrever a palavra** para ganhar pontos. A palavra só é revelada depois disso.
+5. **Votação** e **bônus:** só o impostor que **não foi descoberto** pode **escrever a palavra** para ganhar pontos extras. Quem foi descoberto não tem essa chance. A palavra só é revelada depois disso.
 6. **Cada rodada tem um impostor diferente.** Todos passam pela vez antes de alguém repetir.
 7. No fim, quem tiver mais pontos é o **🏆 campeão**.
 
@@ -21,7 +21,8 @@ Jogo de festa com dois modos:
 | Inocente que votou num impostor | +1 |
 | Todos os impostores descobertos (cada inocente) | +1 |
 | Impostor que escapou | +3 |
-| Impostor descoberto que escreveu a palavra certa (acento e maiúscula não importam) | +2 |
+| Impostor que escapou e ainda escreveu a palavra certa (acento e maiúscula não importam) | +2 de bônus |
+| Impostor descoberto | 0 |
 
 ## Conteúdo
 São mais de 500 palavras em 18 temas: Lugares, Alimentos, Animais, Profissões, Objetos, Esportes, Países e Cidades, Transportes, Música, Corpo Humano, Natureza, Festas, Roupas, Bebidas, Tecnologia, Brincadeiras, Folclore e Casa.
@@ -37,7 +38,7 @@ Para adicionar palavras, edite `js/palavras.js` no formato `"Palavra: dica1, dic
 ## Modo online — como funciona
 - Vídeo, áudio e dados vão **direto entre os celulares** (WebRTC, via [PeerJS](https://peerjs.com)); o servidor público gratuito do PeerJS só serve para os aparelhos se encontrarem. Nada de servidor próprio.
 - O celular de quem cria a sala é o **anfitrião**: guarda o jogo e manda para cada jogador **só a carta dele** — ninguém recebe a palavra dos outros.
-- Cada um vê a carta, vota e escreve a palavra (redenção) no próprio celular. O cronômetro é sincronizado.
+- Cada um vê a carta, vota e (se for o impostor que escapou) escreve a palavra no próprio celular. O cronômetro é sincronizado.
 - Quem chega no meio assiste a rodada e joga a partir da próxima; quem cai e volta com o mesmo nome mantém os pontos.
 - Botões 🎤 / 📷 ligam e desligam microfone e câmera; ⤢ aumenta os vídeos.
 - Funciona melhor com até ~8 pessoas (cada celular envia vídeo para todos). Em algumas redes móveis muito fechadas a conexão de vídeo pode falhar — no Wi-Fi costuma ir bem.
