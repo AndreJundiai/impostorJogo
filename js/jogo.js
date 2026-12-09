@@ -180,8 +180,10 @@
     const impostores = sortearImpostores(k, ativos, anteriores);
     impostores.forEach(id => { jog(id).vezesImpostor++; });
     const { c, p } = sortearPalavra();
-    // A ordem é a ordem de entrada no jogo: quem entrou primeiro vê a carta e fala primeiro
-    const ordem = ativos.slice();
+    // Quem começa é sorteado; depois segue em roda, na ordem de entrada, até completar todo mundo.
+    // Ex.: entraram Ana, Bruno, Carla, Davi e sorteou Carla → Carla, Davi, Ana, Bruno.
+    const inicio = Math.floor(Math.random() * ativos.length);
+    const ordem = ativos.slice(inicio).concat(ativos.slice(0, inicio));
     // Dicas dinâmicas: cada impostor recebe dicas sorteadas na hora
     const dicasPorImpostor = {};
     impostores.forEach(id => { dicasPorImpostor[id] = embaralhar(p.dicas).slice(0, estado.config.dicas); });
@@ -1126,6 +1128,7 @@
         ${vez}
         <section class="cartao">
           <h2 style="justify-content:center">📋 Ordem de falar</h2>
+          <p class="ajuda" style="margin-top:0">🎲 Sorteado para começar: <b>${esc(nomeDe(r.ordem[0]))}</b> — depois segue a roda até o último.</p>
           <ol class="fila-fala">${r.ordem.map((id, i) => {
             let cls, st;
             if (!estaOnline(id)) { cls = "fora"; st = "⚪ Saiu"; }
@@ -1366,7 +1369,7 @@
         <li><b>Num celular só:</b> cada pessoa digita o nome e vocês passam o celular. Dá para entrar mais gente entre as rodadas.</li>
         <li><b>Configurem</b> quantos impostores, quantas rodadas, temas e dicas.</li>
         <li><b>Cartas:</b> todo mundo recebe a mesma palavra secreta, menos o impostor, que <b>não sabe a palavra</b> (só o tema e, se quiserem, uma dica vaga).</li>
-        <li><b>Ordem:</b> a ordem de entrada no jogo é a ordem para ver a carta e para falar.</li>
+        <li><b>Ordem:</b> a cada rodada é sorteado quem começa; depois segue em roda, na ordem de entrada, até completar todo mundo. Essa é a ordem para ver a carta e para falar a dica.</li>
         <li><b>Pistas:</b> na ordem, cada um fala uma palavra relacionada. Nada muito óbvio, senão o impostor descobre!</li>
         <li><b>Votação:</b> secreta (no celular) ou em grupo levantando as mãos.</li>
         <li><b>Redenção:</b> impostor descoberto pode chutar a palavra para ganhar pontos.</li>
