@@ -195,7 +195,7 @@
       idxRevelar: 0, revelado: false, prontos: [], vez: 0, volta: 1,
       votos: {}, idxVoto: 0, votando: false, selecao: [],
       acusados: [], pegos: [], empate: false, contagem: {},
-      chutes: {}, idxChute: 0, opcoesChute: {}, chuteAberto: false,
+      chutes: {}, acertou: {}, idxChute: 0, chuteAberto: false,
       ganhos: {}, pontuado: false
     };
     estado.fase = "revelar";
@@ -253,17 +253,36 @@
     }
     r.contagem = cont;
     r.pegos = r.acusados.filter(id => r.impostores.includes(id));
-    r.pegos.forEach(id => { r.opcoesChute[id] = opcoesDeChute(); });
     r.idxChute = 0;
     r.chuteAberto = false;
     estado.fase = "resultado";
   }
 
-  function opcoesDeChute() {
+  // Confere a palavra que o impostor escreveu: ignora maiúsculas, acentos, espaços e hífens,
+  // aceita plural e perdoa 1 letra errada em palavras com 5 letras ou mais.
+  const normalizar = t => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  function distancia(a, b) {
+    const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+    for (let j = 1; j <= b.length; j++) d[0][j] = j;
+    for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    return d[a.length][b.length];
+  }
+  function acertouPalavra(chute, palavra) {
+    const a = normalizar(chute), b = normalizar(palavra);
+    if (!a) return false;
+    if (a === b || a === b + "s" || a + "s" === b) return true;
+    return b.length >= 5 && distancia(a, b) <= 1;
+  }
+  // Redenção pendente: algum impostor descoberto ainda não escreveu (a palavra fica escondida)
+  const redencaoPendente = r => r.pegos.length > 0 && r.pegos.some(id => r.chutes[id] === undefined) && ["resultado", "chute"].includes(estado.fase);
+
+  function registrarChute(id, texto) {
     const r = estado.r;
-    const cat = categoriaPorId(r.categoria);
-    const outras = embaralhar(cat.palavras.map(p => p.palavra).filter(w => w !== r.palavra)).slice(0, 7);
-    return embaralhar(outras.concat(r.palavra));
+    texto = String(texto || "").trim().slice(0, 40);
+    r.chutes[id] = texto;               // "" = preferiu não chutar
+    r.acertou = r.acertou || {};
+    r.acertou[id] = acertouPalavra(texto, r.palavra);
   }
 
   function calcularPontos() {
@@ -287,7 +306,7 @@
     }
     r.impostores.forEach(id => {
       if (!r.pegos.includes(id)) { g[id] += PTS.impostorEscapou; if (jog(id)) jog(id).vitoriasImpostor++; }
-      else if (r.chutes[id] === r.palavra) { g[id] += PTS.chuteCerto; if (jog(id)) jog(id).vitoriasImpostor++; }
+      else if (r.acertou && r.acertou[id]) { g[id] += PTS.chuteCerto; if (jog(id)) jog(id).vitoriasImpostor++; }
     });
     Object.keys(g).forEach(id => { if (jog(id)) jog(id).pontos += g[id]; });
     r.ganhos = g;
@@ -318,8 +337,7 @@
       if (lista.length !== nImp(r)) return;
       r.votos[id] = lista;
     } else if (m.t === "chute" && estado.fase === "chute" && r.pegos.includes(id) && r.chutes[id] === undefined) {
-      if (!(r.opcoesChute[id] || []).includes(m.w)) return;
-      r.chutes[id] = m.w;
+      registrarChute(id, m.w);
     } else return;
     verificarAvanco();
     salvar();
@@ -512,11 +530,12 @@
     const r = estado.r;
     if (r) {
       const aberto = ["resultado", "chute", "placar", "final"].includes(estado.fase);
+      const escondePalavra = !aberto || redencaoPendente(r);
       v.r.minha = cartaDe(id);
       v.r.jaVotaram = Object.keys(r.votos);
       v.r.dicasPorImpostor = {};
-      v.r.opcoesChute = r.opcoesChute[id] ? { [id]: r.opcoesChute[id] } : {};
-      if (!aberto) { v.r.palavra = null; v.r.impostores = []; v.r.categoria = null; v.r.dicas = []; v.r.votos = {}; }
+      if (escondePalavra) { v.r.palavra = null; v.r.categoria = null; v.r.dicas = []; v.r.acertou = {}; }
+      if (!aberto) { v.r.impostores = []; v.r.votos = {}; }
     }
     return v;
   }
@@ -1211,7 +1230,7 @@
 
   function telaResultado() {
     const r = estado.r;
-    const cat = categoriaPorId(r.categoria);
+    const cat = r.categoria ? categoriaPorId(r.categoria) : null;
     const todos = r.pegos.length === r.impostores.length;
     const nenhum = r.pegos.length === 0;
     const titulo = todos ? "Impostor descoberto! 🎉" : nenhum ? "O impostor escapou! 😈" : "Pegaram só parte dos impostores!";
@@ -1223,7 +1242,9 @@
     return `${barraRodada()}
       <section class="cartao centro">
         <div class="resultado-titulo ${todos ? "vitoria" : "derrota"}">${titulo}</div>
-        <p>A palavra era <b style="font-size:22px">${esc(r.palavra)}</b> <span class="ajuda">(${cat.icone} ${esc(cat.nome)})</span></p>
+        ${r.pegos.length
+          ? `<p class="aviso">🤫 A palavra só será revelada depois da redenção — o impostor descoberto ainda pode tentar escrevê-la!</p>`
+          : `<p>A palavra era <b style="font-size:22px">${esc(r.palavra)}</b> ${cat ? `<span class="ajuda">(${cat.icone} ${esc(cat.nome)})</span>` : ""}</p>`}
         <p>🎭 Impostor${r.impostores.length > 1 ? "es" : ""}: ${r.impostores.map(id => `<b>${esc(nomeDe(id))}</b>`).join(", ")}</p>
         ${r.empate ? `<p class="aviso">Deu empate na votação — ninguém empatado foi eliminado.</p>` : ""}
         ${!r.acusados.length && !r.empate ? `<p class="aviso">Ninguém foi acusado.</p>` : ""}
@@ -1243,27 +1264,36 @@
       return `${barraRodada()}
         <div class="centro passe">
           <h2>🎯 Redenção!</h2>
-          <p class="subtitulo">${esc(nomeDe(id))} foi descoberto(a), mas pode ganhar <b>+${PTS.chuteCerto} pontos</b> se acertar a palavra secreta.</p>
+          <p class="subtitulo">${esc(nomeDe(id))} foi descoberto(a), mas pode ganhar <b>+${PTS.chuteCerto} pontos</b> se <b>escrever a palavra secreta</b>.</p>
           <div>${avatar(id, true)}</div>
           <div class="nome-grande">${esc(nomeDe(id))}</div>
-          <div class="acoes"><button class="btn primario grande" data-acao="abrir-chute">Chutar a palavra</button></div>
+          <p class="subtitulo">Passe o celular só para ${esc(nomeDe(id))}.</p>
+          <div class="acoes"><button class="btn primario grande" data-acao="abrir-chute">✍️ Sou ${esc(nomeDe(id))} — escrever a palavra</button></div>
         </div>`;
     }
-    const opcoes = r.opcoesChute[id] || [];
-    const escolhido = r.chutes[id];
-    if (escolhido !== undefined) {
-      const certo = escolhido === r.palavra;
+    const escrito = r.chutes[id];
+    if (escrito !== undefined) {
+      const certo = r.acertou && r.acertou[id];
       return `${barraRodada()}
         <section class="cartao centro">
-          <div class="resultado-titulo ${certo ? "vitoria" : "derrota"}">${certo ? "Acertou! 🎯" : "Errou! ❌"}</div>
-          <p>${esc(nomeDe(id))} chutou <b>${esc(escolhido)}</b>. A palavra era <b>${esc(r.palavra)}</b>.</p>
+          <div class="resultado-titulo ${certo ? "vitoria" : "derrota"}">${escrito === "" ? "Preferiu não arriscar 🤐" : certo ? "Acertou! 🎯 +" + PTS.chuteCerto : "Errou! ❌"}</div>
+          ${escrito !== "" ? `<p>${esc(nomeDe(id))} escreveu <b>"${esc(escrito)}"</b>.</p>` : ""}
+          <p>A palavra era <b style="font-size:22px">${esc(r.palavra)}</b>.</p>
           <div class="acoes"><button class="btn primario grande" data-acao="prox-chute">${r.idxChute < r.pegos.length - 1 ? "Próximo impostor" : "📊 Ver placar"}</button></div>
         </section>`;
     }
-    return `${barraRodada()}
-      <section class="cartao centro">
-        <h2 style="justify-content:center">${avatar(id)} ${esc(nomeDe(id))}, qual era a palavra?</h2>
-        <div class="grade-votos">${opcoes.map(w => `<button class="voto" data-acao="chutar" data-w="${esc(w)}"><span class="nome" style="white-space:normal">${esc(w)}</span></button>`).join("")}</div>
+    return `${barraRodada()}${formChute(id, "chute", "pular-chute")}`;
+  }
+
+  function formChute(id, form, acaoPular) {
+    return `<section class="cartao centro">
+        <h2 style="justify-content:center">✍️ ${esc(nomeDe(id))}, qual é a palavra secreta?</h2>
+        <p class="subtitulo">Escreva a palavra. Acertando, ganha <b>+${PTS.chuteCerto} pontos</b>. Não precisa de acento nem maiúscula.</p>
+        <form data-form="${form}" autocomplete="off" class="config" style="margin-top:12px">
+          <input type="text" id="fChute" maxlength="40" placeholder="Digite a palavra..." data-foco autocapitalize="off" autocorrect="off" spellcheck="false">
+          <button class="btn primario grande" type="submit">🎯 Confirmar palavra</button>
+        </form>
+        <div class="acoes"><button class="btn fantasma" data-acao="${acaoPular}">🤐 Não sei — prefiro não arriscar</button></div>
       </section>`;
   }
 
@@ -1271,24 +1301,21 @@
     const r = estado.r;
     const eu = net.meuId;
     const todosChutaram = r.pegos.every(id => r.chutes[id] !== undefined);
-    let minha = "";
-    if (r.pegos.includes(eu) && r.chutes[eu] === undefined) {
-      minha = `<section class="cartao centro">
-        <h2 style="justify-content:center">🎯 Te pegaram! Mas dá pra se redimir</h2>
-        <p>Acerte a palavra secreta e ganhe <b>+${PTS.chuteCerto} pontos</b>. Qual era?</p>
-        <div class="grade-votos">${(r.opcoesChute[eu] || []).map(w => `<button class="voto" data-acao="o-chutar" data-w="${esc(w)}"><span class="nome" style="white-space:normal">${esc(w)}</span></button>`).join("")}</div>
-      </section>`;
-    }
+    const minha = r.pegos.includes(eu) && r.chutes[eu] === undefined ? formChute(eu, "chute-online", "o-pular-chute") : "";
     const lista = r.pegos.map(id => {
       const c = r.chutes[id];
-      const res = c === undefined ? (estaOnline(id) ? "⏳ pensando…" : "⚪ desconectado")
-        : todosChutaram ? `chutou <b>${esc(c)}</b> ${c === r.palavra ? "🎯 acertou!" : "❌ errou"}` : "✅ já chutou";
+      const res = c === undefined ? (estaOnline(id) ? "✍️ escrevendo…" : "⚪ desconectado")
+        : !todosChutaram ? "✅ já respondeu"
+        : c === "" ? "🤐 não arriscou"
+        : `escreveu <b>"${esc(c)}"</b> ${r.acertou && r.acertou[id] ? "🎯 acertou!" : "❌ errou"}`;
       return `<li>${avatar(id)} <span>${esc(nomeDe(id))}</span> <b>${res}</b></li>`;
     }).join("");
     return `${barraRodada()}${minha}
       <section class="cartao centro">
         <h2 style="justify-content:center">🎯 Redenção dos impostores</h2>
-        <p>A palavra era <b>${esc(r.palavra)}</b> — quem foi pego tenta adivinhar entre ${(Object.values(r.opcoesChute)[0] || []).length || 8} opções.</p>
+        ${todosChutaram && r.palavra
+          ? `<p>A palavra era <b style="font-size:22px">${esc(r.palavra)}</b></p>`
+          : `<p>Quem foi descoberto tenta <b>escrever a palavra secreta</b>. 🤫 Ela aparece aqui quando todos responderem.</p>`}
         <ul class="status">${lista}</ul>
         ${net.anfitriao ? `<div class="acoes"><button class="btn ${todosChutaram ? "primario grande" : "fantasma"}" data-acao="placar">${todosChutaram ? "📊 Ver placar" : "⏭ Pular e ver placar"}</button></div>` : aguardando()}
       </section>${rodape()}`;
@@ -1372,7 +1399,7 @@
         <li><b>Ordem:</b> a cada rodada é sorteado quem começa; depois segue em roda, na ordem de entrada, até completar todo mundo. Essa é a ordem para ver a carta e para falar a dica.</li>
         <li><b>Pistas:</b> na ordem, cada um fala uma palavra relacionada. Nada muito óbvio, senão o impostor descobre!</li>
         <li><b>Votação:</b> secreta (no celular) ou em grupo levantando as mãos.</li>
-        <li><b>Redenção:</b> impostor descoberto pode chutar a palavra para ganhar pontos.</li>
+        <li><b>Redenção:</b> o impostor descoberto pode <b>escrever a palavra</b> para ganhar pontos (ou preferir não arriscar). A palavra só é revelada depois disso.</li>
         <li>A cada rodada o impostor muda. No fim, <b>quem tiver mais pontos é o campeão</b>! 🏆</li>
       </ol>
       <h3>Pontuação</h3>
@@ -1381,7 +1408,7 @@
         <li>Todos os impostores descobertos: <b>+${PTS.todosPegos}</b> para cada inocente</li>
         <li>Votação em grupo: <b>+${PTS.impostorPegoGrupo}</b> por impostor descoberto, para cada inocente</li>
         <li>Impostor que escapou: <b>+${PTS.impostorEscapou}</b></li>
-        <li>Impostor descoberto que acertou a palavra: <b>+${PTS.chuteCerto}</b></li>
+        <li>Impostor descoberto que escreveu a palavra certa: <b>+${PTS.chuteCerto}</b> (acento e maiúscula não importam)</li>
         <li>Empate na votação: ninguém empatado é eliminado.</li>
       </ul>
       <div class="acoes"><button class="btn primario grande" data-acao="fechar-modal">Bora jogar!</button></div>
@@ -1428,6 +1455,14 @@
       salvar(); render();
       const novo = $("#novoNome");
       if (novo) novo.focus();
+    } else if (tipo === "chute" || tipo === "chute-online") {
+      const texto = $("#fChute").value.trim();
+      if (!texto) { $("#fChute").focus(); vibrar(80); return; }
+      vibrar(60);
+      if (tipo === "chute-online") { if (online()) acaoJogador({ t: "chute", w: texto }); return; }
+      if (online() || estado.fase !== "chute") return;
+      registrarChute(estado.r.pegos[estado.r.idxChute], texto);
+      salvar(); render();
     } else if (tipo === "criar") {
       iniciarOnline(true, $("#fNome").value);
     } else if (tipo === "entrar-sala") {
@@ -1446,7 +1481,7 @@
   });
 
   // Ações que um convidado (online) pode fazer no próprio aparelho
-  const ACOES_CONVIDADO = new Set(["o-ver", "o-pronto", "o-falei", "o-sel", "o-votar", "o-chutar", "ajuda", "fechar-modal", "confirmar-ok",
+  const ACOES_CONVIDADO = new Set(["o-ver", "o-pronto", "o-falei", "o-sel", "o-votar", "o-pular-chute", "ajuda", "fechar-modal", "confirmar-ok",
     "compartilhar", "copiar", "sair-online", "tela-criar", "tela-entrar", "voltar"]);
 
   document.addEventListener("click", e => {
@@ -1486,7 +1521,7 @@
           estado.r.jaVotaram = (estado.r.jaVotaram || []).concat(net.meuId); render();
         }
         return;
-      case "o-chutar": acaoJogador({ t: "chute", w: el.dataset.w }); vibrar(60); return;
+      case "o-pular-chute": acaoJogador({ t: "chute", w: "" }); return;
 
       // --- configuração (anfitrião / modo local) ---
       case "remover": {
@@ -1547,7 +1582,7 @@
         else apurarVotos();
         break;
       case "abrir-chute": r.chuteAberto = true; break;
-      case "chutar": r.chutes[r.pegos[r.idxChute]] = el.dataset.w; vibrar(60); break;
+      case "pular-chute": registrarChute(r.pegos[r.idxChute], ""); break;
       case "prox-chute":
         if (r.idxChute < r.pegos.length - 1) { r.idxChute++; r.chuteAberto = false; }
         else irParaPlacar();
