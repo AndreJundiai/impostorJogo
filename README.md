@@ -1,6 +1,10 @@
 # 🕵️ Impostor
 
-Jogo de festa para jogar com os amigos **passando um único celular**. Todo mundo recebe a palavra secreta, menos o **impostor**, que só recebe o tema e uma dica vaga e precisa disfarçar.
+Jogo de festa com dois modos:
+- **📹 Online com vídeo:** cada um joga no próprio celular, com **câmera e microfone ligados** para todos se verem e conversarem. Alguém cria a sala e manda o código (ou link `?sala=CODIGO`).
+- **📱 Num celular só:** todo mundo junto, passando o celular de mão em mão.
+
+ Todo mundo recebe a palavra secreta, menos o **impostor**, que só recebe o tema e uma dica vaga e precisa disfarçar.
 
 ## Como jogar
 1. **Entrada:** cada pessoa digita o nome ao entrar. Dá para entrar mais gente entre as rodadas, e quem entra também vai ser impostor.
@@ -29,5 +33,14 @@ Para adicionar palavras, edite `js/palavras.js` no formato `"Palavra: dica1, dic
 2. No repositório, abra **Settings → Pages**.
 3. Em **Source**, escolha **Deploy from a branch**, selecione `main` e a pasta `/ (root)` e salve.
 4. Em 1 ou 2 minutos o jogo fica disponível em `https://<seu-usuario>.github.io/<repositorio>/`.
+
+## Modo online — como funciona
+- Vídeo, áudio e dados vão **direto entre os celulares** (WebRTC, via [PeerJS](https://peerjs.com)); o servidor público gratuito do PeerJS só serve para os aparelhos se encontrarem. Nada de servidor próprio.
+- O celular de quem cria a sala é o **anfitrião**: guarda o jogo e manda para cada jogador **só a carta dele** — ninguém recebe a palavra dos outros.
+- Cada um vê a carta, vota e chuta no próprio celular. O cronômetro é sincronizado.
+- Quem chega no meio assiste a rodada e joga a partir da próxima; quem cai e volta com o mesmo nome mantém os pontos.
+- Botões 🎤 / 📷 ligam e desligam microfone e câmera; ⤢ aumenta os vídeos.
+- Funciona melhor com até ~8 pessoas (cada celular envia vídeo para todos). Em algumas redes móveis muito fechadas a conexão de vídeo pode falhar — no Wi-Fi costuma ir bem.
+- Precisa de HTTPS (o GitHub Pages já é).
 
 O jogo é HTML, CSS e JavaScript puro: não precisa de build nem de servidor. O progresso fica salvo no navegador, então recarregar a página não perde a partida.

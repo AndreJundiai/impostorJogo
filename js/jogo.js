@@ -1,10 +1,17 @@
 /* =========================================================
-   IMPOSTOR — jogo de festa para jogar passando o celular
+   IMPOSTOR — jogo de festa
+   Modos:
+   - Local: um celular só, passando de mão em mão.
+   - Online: cada um no seu celular, com vídeo e áudio (WebRTC/PeerJS).
+     O celular de quem cria a sala é o "anfitrião": guarda o jogo e
+     envia a cada jogador só o que ele pode ver.
    ========================================================= */
 (function () {
   "use strict";
 
   const CHAVE = "impostor:v1";
+  const CHAVE_NOME = "impostor:nome";
+  const PREFIXO_SALA = "impjogo-";
   const CORES = ["#ff3d6e", "#4cc9f0", "#2ee59d", "#ffd23f", "#b15cff", "#ff7a59", "#3a86ff", "#f72585",
     "#06d6a0", "#ff9f1c", "#8338ec", "#ef476f", "#118ab2", "#e76f51", "#43aa8b", "#f15bb5"];
 
@@ -34,20 +41,42 @@
     impostoresSeConhecem: false, tempo: 3, votacao: "secreta"
   });
 
-  let estado = carregar() || novoEstado();
-
-  function novoEstado(jogadores) {
-    return { fase: "lobby", jogadores: jogadores || [], config: configPadrao(), rodada: 0, fila: [], usadas: [], r: null, seq: 1 };
+  function novoEstado(jogadores, config) {
+    return {
+      fase: "lobby", jogadores: jogadores || [], config: config || configPadrao(), rodada: 0, fila: [], usadas: [], r: null, seq: 1,
+      timer: { rodando: false, restante: 0, fim: 0 }
+    };
   }
 
   function carregar() {
     try {
       const s = JSON.parse(localStorage.getItem(CHAVE));
-      if (s && Array.isArray(s.jogadores)) { s.config = Object.assign(configPadrao(), s.config); return s; }
+      if (s && Array.isArray(s.jogadores)) {
+        s.config = Object.assign(configPadrao(), s.config);
+        s.timer = s.timer || { rodando: false, restante: 0, fim: 0 };
+        return s;
+      }
     } catch (e) { /* ignora */ }
     return null;
   }
-  function salvar() { try { localStorage.setItem(CHAVE, JSON.stringify(estado)); } catch (e) { /* ignora */ } }
+
+  let estado = carregar() || novoEstado();
+
+  // Conexão online
+  const net = {
+    ativo: false, anfitriao: false, peer: null, codigo: "", meuId: null, meuPeer: null, meuNome: "",
+    conns: new Map(),    // (anfitrião) peerId -> conexão de dados
+    ids: new Map(),      // (anfitrião) peerId -> id do jogador
+    hostConn: null,      // (convidado) conexão com o anfitrião
+    stream: null, chamadas: new Map(), wakeLock: null, timeout: null
+  };
+  // Estado só da tela deste aparelho (não vai para a rede)
+  const ui = { tela: null, erro: "", msg: "", codigo: "", revelado: false, selecao: [], chaveTela: "" };
+
+  function salvar() {
+    if (net.ativo) { if (net.anfitriao) transmitir(); return; }
+    try { localStorage.setItem(CHAVE, JSON.stringify(estado)); } catch (e) { /* ignora */ }
+  }
 
   // ---------- Utilidades ----------
   const $ = sel => document.querySelector(sel);
@@ -59,12 +88,19 @@
   const nomeDe = id => (jog(id) ? jog(id).nome : "?");
   const maxImpostores = n => Math.max(1, Math.floor((n - 1) / 2));
   const vibrar = ms => { try { navigator.vibrate && navigator.vibrate(ms); } catch (e) { /* ignora */ } };
+  const nImp = r => r.nImp || (r.impostores ? r.impostores.length : 1);
+  const online = () => net.ativo;
+  const souAnfitriao = () => !net.ativo || net.anfitriao; // no modo local, o aparelho é o "anfitrião"
+  const estaOnline = id => { const j = jog(id); return !!j && (!net.ativo || j.online !== false); };
+  // Jogadores que participam de uma nova rodada
+  const ativosIds = () => estado.jogadores.filter(j => !net.ativo || j.online).map(j => j.id);
 
   function avatar(id, grande) {
     const j = jog(id);
     if (!j) return "";
     const ini = j.nome.trim().charAt(0).toUpperCase() || "?";
-    return `<span class="avatar${grande ? " g" : ""}" style="background:${j.cor}">${esc(ini)}</span>`;
+    const off = net.ativo && j.online === false;
+    return `<span class="avatar${grande ? " g" : ""}${off ? " off" : ""}" style="background:${j.cor}" title="${off ? "desconectado" : ""}">${esc(ini)}</span>`;
   }
 
   function categoriasAtivas() {
@@ -74,48 +110,50 @@
 
   // ---------- Jogadores ----------
   function adicionarJogador(nome) {
-    nome = nome.trim().replace(/\s+/g, " ").slice(0, 20);
-    if (!nome) return "Digite um nome.";
-    if (estado.jogadores.some(j => j.nome.toLowerCase() === nome.toLowerCase())) return "Esse nome já está no jogo.";
-    if (estado.jogadores.length >= 30) return "Máximo de 30 jogadores.";
+    nome = String(nome || "").trim().replace(/\s+/g, " ").slice(0, 20);
+    if (!nome) return { erro: "Digite um nome." };
+    if (estado.jogadores.some(j => j.nome.toLowerCase() === nome.toLowerCase())) return { erro: "Esse nome já está no jogo." };
+    if (estado.jogadores.length >= 30) return { erro: "Máximo de 30 jogadores." };
     const usadas = estado.jogadores.map(j => j.cor);
     const cor = CORES.find(c => !usadas.includes(c)) || sorteio(CORES);
     const j = { id: "j" + (estado.seq++), nome, cor, pontos: 0, vezesImpostor: 0, vitoriasImpostor: 0, acertos: 0 };
     estado.jogadores.push(j);
     // Quem entra no meio do jogo também entra na fila de impostores, numa posição aleatória
     if (estado.fila.length) estado.fila.splice(Math.floor(Math.random() * (estado.fila.length + 1)), 0, j.id);
-    ajustarImpostores();
-    salvar();
-    return null;
+    return { jogador: j };
   }
 
   function removerJogador(id) {
     estado.jogadores = estado.jogadores.filter(j => j.id !== id);
     estado.fila = estado.fila.filter(x => x !== id);
     ajustarImpostores();
-    salvar();
   }
 
   function ajustarImpostores() {
-    const n = estado.jogadores.length;
-    estado.config.impostores = Math.min(Math.max(1, estado.config.impostores), maxImpostores(n));
+    estado.config.impostores = Math.min(Math.max(1, estado.config.impostores), maxImpostores(ativosIds().length));
+  }
+
+  function zerarPlacar() {
+    estado.jogadores.forEach(j => Object.assign(j, { pontos: 0, vezesImpostor: 0, vitoriasImpostor: 0, acertos: 0 }));
+    estado.rodada = 0; estado.fila = []; estado.usadas = []; estado.r = null;
   }
 
   // ---------- Rodadas ----------
   // A fila garante que o impostor muda a cada rodada: todo mundo é impostor
-  // uma vez antes de alguém repetir.
+  // uma vez antes de alguém repetir. Quem está desconectado guarda o lugar na fila.
   function sortearImpostores(k, ativos, anteriores) {
-    estado.fila = estado.fila.filter(id => ativos.includes(id));
+    estado.fila = estado.fila.filter(id => jog(id));
     const escolhidos = [];
-    let guarda = 0;
-    while (escolhidos.length < k && guarda++ < 200) {
-      if (!estado.fila.length) {
-        const nova = embaralhar(ativos.filter(id => !escolhidos.includes(id)));
-        // quem acabou de ser impostor vai para o fim da nova fila
-        estado.fila = nova.filter(id => !anteriores.includes(id)).concat(nova.filter(id => anteriores.includes(id)));
+    for (let tentativa = 0; escolhidos.length < k && tentativa < 5; tentativa++) {
+      for (let i = 0; i < estado.fila.length && escolhidos.length < k;) {
+        const id = estado.fila[i];
+        if (ativos.includes(id) && !escolhidos.includes(id)) { escolhidos.push(id); estado.fila.splice(i, 1); } else i++;
       }
-      const id = estado.fila.shift();
-      if (id && !escolhidos.includes(id)) escolhidos.push(id);
+      if (escolhidos.length < k) {
+        const nova = embaralhar(estado.jogadores.map(j => j.id).filter(id => !estado.fila.includes(id) && !escolhidos.includes(id)));
+        // quem acabou de ser impostor vai para o fim da nova fila
+        estado.fila = estado.fila.concat(nova.filter(id => !anteriores.includes(id)), nova.filter(id => anteriores.includes(id)));
+      }
     }
     return escolhidos;
   }
@@ -136,9 +174,9 @@
   }
 
   function novaRodada() {
-    const ativos = estado.jogadores.map(j => j.id);
+    const ativos = ativosIds();
     const k = Math.min(estado.config.impostores, maxImpostores(ativos.length));
-    const anteriores = estado.r ? estado.r.impostores : [];
+    const anteriores = estado.r ? (estado.r.impostores || []) : [];
     const impostores = sortearImpostores(k, ativos, anteriores);
     impostores.forEach(id => { jog(id).vezesImpostor++; });
     const { c, p } = sortearPalavra();
@@ -151,15 +189,28 @@
     estado.rodada++;
     estado.r = {
       palavra: p.palavra, categoria: c.id, dicas: p.dicas, dicasPorImpostor,
-      impostores, participantes: ativos, ordem,
-      idxRevelar: 0, revelado: false,
+      impostores, nImp: impostores.length, participantes: ativos, ordem,
+      idxRevelar: 0, revelado: false, prontos: [],
       votos: {}, idxVoto: 0, votando: false, selecao: [],
       acusados: [], pegos: [], empate: false, contagem: {},
       chutes: {}, idxChute: 0, opcoesChute: {}, chuteAberto: false,
       ganhos: {}, pontuado: false
     };
     estado.fase = "revelar";
-    salvar();
+    resetarTimer();
+  }
+
+  function irParaDiscussao() {
+    estado.fase = "discussao";
+    resetarTimer();
+    if (online() && estado.config.tempo > 0) iniciarTimer();
+  }
+
+  function irParaVotacao() {
+    const r = estado.r;
+    estado.fase = "votacao";
+    r.selecao = []; r.votando = false; r.idxVoto = 0; r.votos = {};
+    if (online()) estado.config.votacao = "secreta";
   }
 
   function apurarVotos() {
@@ -184,18 +235,16 @@
     }
     r.contagem = cont;
     r.pegos = r.acusados.filter(id => r.impostores.includes(id));
-    // Prepara opções do chute para os impostores descobertos
     r.pegos.forEach(id => { r.opcoesChute[id] = opcoesDeChute(); });
     r.idxChute = 0;
     r.chuteAberto = false;
     estado.fase = "resultado";
-    salvar();
   }
 
   function opcoesDeChute() {
     const r = estado.r;
     const cat = categoriaPorId(r.categoria);
-    let outras = embaralhar(cat.palavras.map(p => p.palavra).filter(w => w !== r.palavra)).slice(0, 7);
+    const outras = embaralhar(cat.palavras.map(p => p.palavra).filter(w => w !== r.palavra)).slice(0, 7);
     return embaralhar(outras.concat(r.palavra));
   }
 
@@ -230,7 +279,6 @@
   function irParaPlacar() {
     calcularPontos();
     estado.fase = "placar";
-    salvar();
   }
 
   function ranking() {
@@ -238,22 +286,61 @@
       b.pontos - a.pontos || b.vitoriasImpostor - a.vitoriasImpostor || b.acertos - a.acertos || a.nome.localeCompare(b.nome));
   }
 
-  // ---------- Timer ----------
-  let timer = { restante: 0, total: 0, rodando: false, intervalo: null };
-  function pararTimer() { clearInterval(timer.intervalo); timer.intervalo = null; timer.rodando = false; }
-  function resetarTimer() { pararTimer(); timer.total = estado.config.tempo * 60; timer.restante = timer.total; }
-  function tickTimer() {
-    timer.restante--;
-    if (timer.restante <= 0) { timer.restante = 0; pararTimer(); bipe(); vibrar([300, 120, 300, 120, 600]); }
-    atualizarTimerUI();
+  // Ações que cada jogador faz no próprio celular (modo online). Só o anfitrião aplica.
+  function aplicarAcaoJogador(id, m) {
+    const r = estado.r;
+    if (!r || !r.participantes.includes(id) || !m) return;
+    if (m.t === "pronto" && estado.fase === "revelar") {
+      if (!r.prontos.includes(id)) r.prontos.push(id);
+    } else if (m.t === "voto" && estado.fase === "votacao" && !r.votos[id]) {
+      const lista = [...new Set(Array.isArray(m.lista) ? m.lista : [])].filter(x => x !== id && r.participantes.includes(x));
+      if (lista.length !== nImp(r)) return;
+      r.votos[id] = lista;
+    } else if (m.t === "chute" && estado.fase === "chute" && r.pegos.includes(id) && r.chutes[id] === undefined) {
+      if (!(r.opcoesChute[id] || []).includes(m.w)) return;
+      r.chutes[id] = m.w;
+    } else return;
+    verificarAvanco();
+    salvar();
+    render();
   }
-  function atualizarTimerUI() {
-    const el = $("#timer");
-    if (el) { el.textContent = formatar(timer.restante); el.classList.toggle("acabando", timer.restante <= 10); }
-    const bt = $("#btTimer");
-    if (bt) bt.textContent = timer.rodando ? "⏸ Pausar" : (timer.restante === 0 ? "⏰ Tempo esgotado" : "▶ Continuar");
+
+  // Avança sozinho quando todos que estão conectados terminaram
+  function verificarAvanco() {
+    const r = estado.r;
+    if (!online() || !r) return;
+    const conectados = r.participantes.filter(estaOnline);
+    if (estado.fase === "revelar" && conectados.every(id => r.prontos.includes(id))) irParaDiscussao();
+    else if (estado.fase === "votacao" && conectados.length && conectados.every(id => r.votos[id])) apurarVotos();
+  }
+
+  // ---------- Timer (compartilhado) ----------
+  function resetarTimer() { estado.timer = { rodando: false, restante: estado.config.tempo * 60, fim: 0 }; }
+  function iniciarTimer() { const t = estado.timer; if (t.restante <= 0) return; t.fim = Date.now() + t.restante * 1000; t.rodando = true; }
+  function pausarTimer() { const t = estado.timer; t.restante = restanteTimer(); t.rodando = false; }
+  function restanteTimer() {
+    const t = estado.timer || {};
+    return t.rodando ? Math.max(0, Math.ceil((t.fim - Date.now()) / 1000)) : Math.max(0, Math.round(t.restante || 0));
   }
   const formatar = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  let ultimoApito = 0;
+  function textoBotaoTimer() {
+    const t = estado.timer; const rest = restanteTimer();
+    if (rest === 0) return "⏰ Tempo esgotado";
+    if (t.rodando) return "⏸ Pausar";
+    return rest === estado.config.tempo * 60 ? "▶ Iniciar" : "▶ Continuar";
+  }
+  setInterval(() => {
+    if (estado.fase !== "discussao" || !estado.timer) return;
+    const rest = restanteTimer();
+    const el = $("#timer");
+    if (el) { el.textContent = formatar(rest); el.classList.toggle("acabando", rest <= 10); }
+    const bt = $("#btTimer");
+    if (bt) bt.textContent = textoBotaoTimer();
+    if (estado.timer.rodando && rest === 0 && ultimoApito !== estado.timer.fim) {
+      ultimoApito = estado.timer.fim; bipe(); vibrar([300, 120, 300, 120, 600]);
+    }
+  }, 250);
   function bipe() {
     try {
       const ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -266,57 +353,448 @@
     } catch (e) { /* ignora */ }
   }
 
-  // ---------- Renderização ----------
-  function render() {
-    const f = estado.fase;
-    if (f !== "discussao") pararTimer();
-    const telas = { lobby: telaLobby, revelar: telaRevelar, discussao: telaDiscussao, votacao: telaVotacao, resultado: telaResultado, chute: telaChute, placar: telaPlacar, final: telaFinal };
-    app.innerHTML = (telas[f] || telaLobby)();
-    window.scrollTo({ top: 0 });
-    if (f === "final") confete();
+  // =========================================================
+  //  REDE (PeerJS) — vídeo, áudio e sincronização do jogo
+  // =========================================================
+  const OPCOES_PEER = {
+    debug: 0,
+    config: {
+      iceServers: [
+        { urls: "stun:stun.l.google.com:19302" },
+        { urls: "stun:stun1.l.google.com:19302" },
+        { urls: "stun:global.stun.twilio.com:3478" },
+        { urls: ["turn:openrelay.metered.ca:80", "turn:openrelay.metered.ca:443", "turn:openrelay.metered.ca:443?transport=tcp"], username: "openrelayproject", credential: "openrelayproject" }
+      ]
+    }
+  };
+  // Permite usar um servidor PeerJS próprio (opcional): defina window.PEER_SERVIDOR = { host, port, path, secure }
+  if (window.PEER_SERVIDOR) Object.assign(OPCOES_PEER, window.PEER_SERVIDOR);
+  const LETRAS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const gerarCodigo = () => Array.from({ length: 4 }, () => sorteio(LETRAS.split(""))).join("");
+  const linkConvite = () => `${location.origin}${location.pathname}?sala=${net.codigo}`;
+
+  async function iniciarOnline(anfitriao, nome, codigo) {
+    nome = String(nome || "").trim().replace(/\s+/g, " ").slice(0, 20);
+    codigo = String(codigo || "").trim().toUpperCase();
+    if (!nome) { ui.erro = "Digite seu nome."; return render(); }
+    if (!anfitriao && codigo.length < 4) { ui.erro = "Digite o código da sala (4 letras)."; return render(); }
+    if (!window.Peer) { ui.erro = "Não consegui carregar o módulo de vídeo. Confira sua internet e recarregue a página."; return render(); }
+    try { localStorage.setItem(CHAVE_NOME, nome); } catch (e) { /* ignora */ }
+    const telaOrigem = ui.tela;
+    ui.erro = ""; ui.tela = "conectando"; ui.msg = "Ligando câmera e microfone…"; render();
+    net.meuNome = nome;
+    net.stream = await obterMidia();
+    mostrarPalco();
+    adicionarTile("eu", net.stream, nome + " (você)", true);
+    ui.msg = anfitriao ? "Criando a sala…" : `Entrando na sala ${codigo}…`; render();
+    pedirTelaLigada();
+    if (anfitriao) criarSala(nome, 0, telaOrigem);
+    else entrarSala(nome, codigo, telaOrigem);
   }
+
+  function criarSala(nome, tentativa, telaOrigem) {
+    const codigo = gerarCodigo();
+    const peer = new window.Peer(PREFIXO_SALA + codigo, OPCOES_PEER);
+    net.peer = peer;
+    peer.on("open", id => {
+      const configAnterior = Object.assign({}, estado.config);
+      net.ativo = true; net.anfitriao = true; net.meuPeer = id; net.codigo = codigo;
+      estado = novoEstado([], configAnterior);
+      estado.config.votacao = "secreta";
+      const { jogador } = adicionarJogador(nome);
+      jogador.peer = id; jogador.online = true;
+      net.meuId = jogador.id;
+      ui.tela = null;
+      salvar(); render();
+    });
+    peer.on("connection", aoConectarJogador);
+    peer.on("call", aoReceberChamada);
+    peer.on("disconnected", () => { if (net.ativo && !peer.destroyed) try { peer.reconnect(); } catch (e) { /* ignora */ } });
+    peer.on("error", e => {
+      if (!net.ativo) {
+        if (e.type === "unavailable-id" && tentativa < 5) { peer.destroy(); criarSala(nome, tentativa + 1, telaOrigem); return; }
+        falhaOnline("Não consegui criar a sala (" + (e.type || "erro") + "). Confira a internet e tente de novo.", telaOrigem);
+      }
+    });
+  }
+
+  function entrarSala(nome, codigo, telaOrigem) {
+    const peer = new window.Peer(undefined, OPCOES_PEER);
+    net.peer = peer;
+    net.codigo = codigo;
+    peer.on("open", id => {
+      net.meuPeer = id;
+      const conn = peer.connect(PREFIXO_SALA + codigo, { reliable: true });
+      net.hostConn = conn;
+      conn.on("open", () => conn.send({ t: "ola", nome }));
+      conn.on("data", m => aoReceberDoAnfitriao(m, telaOrigem));
+      conn.on("close", () => { if (net.ativo) encerrarComAviso("A conexão com a sala caiu ou o anfitrião encerrou a sala."); });
+      net.timeout = setTimeout(() => { if (!net.ativo) falhaOnline(`Não encontrei a sala ${codigo}. Confira o código.`, telaOrigem); }, 20000);
+    });
+    peer.on("call", aoReceberChamada);
+    peer.on("disconnected", () => { if (net.ativo && !peer.destroyed) try { peer.reconnect(); } catch (e) { /* ignora */ } });
+    peer.on("error", e => {
+      if (!net.ativo) {
+        falhaOnline(e.type === "peer-unavailable" ? `A sala ${codigo} não existe ou já foi encerrada. Confira o código.` : "Não consegui conectar (" + (e.type || "erro") + "). Tente de novo.", telaOrigem);
+      }
+    });
+  }
+
+  // --- Anfitrião ---
+  function aoConectarJogador(conn) {
+    conn.on("data", m => aoReceberDoJogador(conn, m));
+    const saiu = () => jogadorDesconectou(conn.peer);
+    conn.on("close", saiu);
+    conn.on("error", saiu);
+  }
+
+  function aoReceberDoJogador(conn, m) {
+    if (!m || typeof m !== "object") return;
+    if (m.t === "ola") {
+      const nome = String(m.nome || "").trim().replace(/\s+/g, " ").slice(0, 20);
+      let j = estado.jogadores.find(x => x.nome.toLowerCase() === nome.toLowerCase());
+      if (j && j.online) { conn.send({ t: "erro", msg: "Já tem alguém com esse nome na sala. Use outro nome." }); return; }
+      if (!j) {
+        const res = adicionarJogador(nome);
+        if (res.erro) { conn.send({ t: "erro", msg: res.erro }); return; }
+        j = res.jogador;
+      }
+      // (se o nome já existia e estava desconectado, a pessoa volta com os mesmos pontos)
+      j.peer = conn.peer; j.online = true;
+      net.conns.set(conn.peer, conn);
+      net.ids.set(conn.peer, j.id);
+      conn.send({ t: "bemvindo", id: j.id, codigo: net.codigo });
+      salvar(); render();
+      return;
+    }
+    const id = net.ids.get(conn.peer);
+    if (id) aplicarAcaoJogador(id, m);
+  }
+
+  function jogadorDesconectou(peerId) {
+    const id = net.ids.get(peerId);
+    net.conns.delete(peerId);
+    net.ids.delete(peerId);
+    fecharChamada(peerId);
+    const j = id && jog(id);
+    if (j && j.peer === peerId) {
+      j.online = false;
+      verificarAvanco();
+      salvar(); render();
+    }
+  }
+
+  function vistaPara(id) {
+    const v = JSON.parse(JSON.stringify(estado));
+    v.fila = []; v.usadas = [];
+    v.timer = { rodando: estado.timer.rodando, restante: estado.timer.rodando ? Math.max(0, (estado.timer.fim - Date.now()) / 1000) : estado.timer.restante, fim: 0 };
+    const r = estado.r;
+    if (r) {
+      const aberto = ["resultado", "chute", "placar", "final"].includes(estado.fase);
+      v.r.minha = cartaDe(id);
+      v.r.jaVotaram = Object.keys(r.votos);
+      v.r.dicasPorImpostor = {};
+      v.r.opcoesChute = r.opcoesChute[id] ? { [id]: r.opcoesChute[id] } : {};
+      if (!aberto) { v.r.palavra = null; v.r.impostores = []; v.r.categoria = null; v.r.dicas = []; v.r.votos = {}; }
+    }
+    return v;
+  }
+
+  function cartaDe(id) {
+    const r = estado.r;
+    if (!r.participantes.includes(id)) return { espectador: true };
+    if (r.impostores.includes(id)) {
+      return {
+        impostor: true,
+        categoria: estado.config.mostrarCategoria ? r.categoria : null,
+        dicas: r.dicasPorImpostor[id] || [],
+        parceiros: estado.config.impostoresSeConhecem ? r.impostores.filter(x => x !== id) : []
+      };
+    }
+    return { impostor: false, palavra: r.palavra, categoria: r.categoria };
+  }
+
+  function transmitir() {
+    net.conns.forEach((conn, peerId) => {
+      const id = net.ids.get(peerId);
+      if (id && conn.open) { try { conn.send({ t: "estado", v: vistaPara(id) }); } catch (e) { /* ignora */ } }
+    });
+    atualizarChamadas();
+  }
+
+  // --- Convidado ---
+  function aoReceberDoAnfitriao(m, telaOrigem) {
+    if (!m || typeof m !== "object") return;
+    if (m.t === "bemvindo") {
+      clearTimeout(net.timeout);
+      net.ativo = true; net.anfitriao = false; net.meuId = m.id; net.codigo = m.codigo;
+      ui.tela = null;
+      try { history.replaceState(null, "", `${location.pathname}?sala=${net.codigo}`); } catch (e) { /* ignora */ }
+    } else if (m.t === "erro") {
+      falhaOnline(m.msg, telaOrigem);
+    } else if (m.t === "removido") {
+      encerrarComAviso("O anfitrião tirou você da sala.");
+    } else if (m.t === "estado" && net.ativo) {
+      const antes = estado;
+      estado = m.v;
+      estado.timer.fim = Date.now() + (estado.timer.restante || 0) * 1000;
+      if (!antes || antes.fase !== estado.fase || antes.rodada !== estado.rodada) { ui.revelado = false; ui.selecao = []; }
+      render();
+      atualizarChamadas();
+    }
+  }
+
+  // Envia a ação do jogador deste aparelho
+  function acaoJogador(m) {
+    if (net.anfitriao) aplicarAcaoJogador(net.meuId, m);
+    else if (net.hostConn && net.hostConn.open) net.hostConn.send(m);
+  }
+
+  function limparOnline() {
+    clearTimeout(net.timeout);
+    net.chamadas.forEach(c => { try { c.close(); } catch (e) { /* ignora */ } });
+    net.chamadas.clear();
+    net.conns.clear(); net.ids.clear();
+    if (net.peer) { try { net.peer.destroy(); } catch (e) { /* ignora */ } }
+    if (net.stream) net.stream.getTracks().forEach(t => t.stop());
+    if (net.wakeLock) { try { net.wakeLock.release(); } catch (e) { /* ignora */ } }
+    Object.assign(net, { ativo: false, anfitriao: false, peer: null, meuId: null, meuPeer: null, hostConn: null, stream: null, wakeLock: null });
+    esconderPalco();
+    ui.revelado = false; ui.selecao = [];
+  }
+
+  function falhaOnline(msg, telaOrigem) {
+    limparOnline();
+    estado = carregar() || novoEstado();
+    ui.tela = telaOrigem || "entrar"; ui.erro = msg;
+    render();
+  }
+
+  function encerrarComAviso(msg) {
+    limparOnline();
+    estado = carregar() || novoEstado();
+    ui.tela = "encerrado"; ui.msg = msg;
+    try { history.replaceState(null, "", location.pathname); } catch (e) { /* ignora */ }
+    render();
+  }
+
+  function sairDoOnline() {
+    if (net.hostConn) { try { net.hostConn.close(); } catch (e) { /* ignora */ } }
+    limparOnline();
+    estado = carregar() || novoEstado();
+    ui.tela = null;
+    try { history.replaceState(null, "", location.pathname); } catch (e) { /* ignora */ }
+    render();
+  }
+
+  async function pedirTelaLigada() {
+    try { if (navigator.wakeLock) net.wakeLock = await navigator.wakeLock.request("screen"); } catch (e) { /* ignora */ }
+  }
+
+  // ---------- Câmera, microfone e chamadas ----------
+  async function obterMidia() {
+    const md = navigator.mediaDevices;
+    if (md && md.getUserMedia) {
+      try {
+        return await md.getUserMedia({
+          video: { width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 15, max: 20 }, facingMode: "user" },
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+        });
+      } catch (e) {
+        try { return await md.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); } catch (e2) { /* sem permissão */ }
+      }
+    }
+    return streamVazio();
+  }
+
+  // Stream "mudo" para quem não liberou câmera/mic, para ainda receber o vídeo dos outros
+  function streamVazio() {
+    const cv = document.createElement("canvas"); cv.width = 160; cv.height = 120;
+    const ctx = cv.getContext("2d"); ctx.fillStyle = "#1f1940"; ctx.fillRect(0, 0, 160, 120);
+    ctx.font = "48px sans-serif"; ctx.textAlign = "center"; ctx.fillText("🙈", 80, 78);
+    const s = cv.captureStream ? cv.captureStream(1) : new MediaStream();
+    try {
+      const ac = new (window.AudioContext || window.webkitAudioContext)();
+      const dest = ac.createMediaStreamDestination();
+      dest.stream.getAudioTracks().forEach(t => s.addTrack(t));
+    } catch (e) { /* ignora */ }
+    s.vazio = true;
+    return s;
+  }
+
+  function aoReceberChamada(call) {
+    if (net.chamadas.has(call.peer)) { try { net.chamadas.get(call.peer).close(); } catch (e) { /* ignora */ } }
+    call.answer(net.stream || undefined);
+    registrarChamada(call);
+  }
+
+  function registrarChamada(call) {
+    net.chamadas.set(call.peer, call);
+    call.on("stream", s => adicionarTile(call.peer, s, nomePorPeer(call.peer), false));
+    const fim = () => { if (net.chamadas.get(call.peer) === call) { net.chamadas.delete(call.peer); removerTile(call.peer); } };
+    call.on("close", fim);
+    call.on("error", fim);
+  }
+
+  function fecharChamada(peerId) {
+    const c = net.chamadas.get(peerId);
+    if (c) { try { c.close(); } catch (e) { /* ignora */ } }
+    net.chamadas.delete(peerId);
+    removerTile(peerId);
+  }
+
+  function nomePorPeer(peerId) {
+    const j = estado.jogadores.find(x => x.peer === peerId);
+    return j ? j.nome : "…";
+  }
+
+  // Liga todo mundo com todo mundo (malha). Para não ligar em dobro,
+  // só quem tem o id "menor" faz a chamada.
+  function atualizarChamadas() {
+    if (!net.ativo || !net.peer || !net.stream) return;
+    const pares = estado.jogadores.filter(j => j.online && j.peer && j.peer !== net.meuPeer).map(j => j.peer);
+    pares.forEach(p => {
+      if (!net.chamadas.has(p) && net.meuPeer < p) {
+        try { registrarChamada(net.peer.call(p, net.stream)); } catch (e) { /* ignora */ }
+      }
+    });
+    net.chamadas.forEach((c, p) => { if (!pares.includes(p)) fecharChamada(p); });
+    // atualiza nomes nos vídeos
+    document.querySelectorAll("#palcoVideos .tile").forEach(t => {
+      if (t.dataset.peer !== "eu") t.querySelector(".rotulo").textContent = nomePorPeer(t.dataset.peer);
+    });
+  }
+
+  function mostrarPalco() {
+    const p = $("#palco");
+    p.classList.remove("escondido");
+    document.body.classList.add("com-palco");
+    atualizarBotoesMidia();
+  }
+  function esconderPalco() {
+    const p = $("#palco");
+    p.classList.add("escondido");
+    document.body.classList.remove("com-palco");
+    $("#palcoVideos").innerHTML = "";
+    $("#btSom").hidden = true;
+  }
+
+  function adicionarTile(peerId, stream, nome, eu) {
+    let t = document.querySelector(`#palcoVideos .tile[data-peer="${CSS.escape(peerId)}"]`);
+    if (!t) {
+      t = document.createElement("div");
+      t.className = "tile" + (eu ? " eu" : "");
+      t.dataset.peer = peerId;
+      t.innerHTML = `<video autoplay playsinline ${eu ? "muted" : ""}></video><span class="rotulo"></span>`;
+      if (eu) $("#palcoVideos").prepend(t); else $("#palcoVideos").appendChild(t);
+    }
+    t.querySelector(".rotulo").textContent = nome;
+    const v = t.querySelector("video");
+    v.muted = !!eu;
+    if (v.srcObject !== stream) v.srcObject = stream;
+    const p = v.play();
+    if (p && p.catch) p.catch(() => { $("#btSom").hidden = false; });
+  }
+  function removerTile(peerId) {
+    const t = document.querySelector(`#palcoVideos .tile[data-peer="${CSS.escape(peerId)}"]`);
+    if (t) t.remove();
+  }
+
+  function atualizarBotoesMidia() {
+    const s = net.stream;
+    const mic = s && !s.vazio && s.getAudioTracks()[0];
+    const cam = s && !s.vazio && s.getVideoTracks()[0];
+    const bm = $("#btMic"), bc = $("#btCam");
+    bm.disabled = !mic; bc.disabled = !cam;
+    bm.classList.toggle("desligado", !mic || !mic.enabled);
+    bc.classList.toggle("desligado", !cam || !cam.enabled);
+    bm.textContent = mic && mic.enabled ? "🎤" : "🔇";
+    bc.textContent = cam && cam.enabled ? "📷" : "🚫";
+    bm.title = mic ? (mic.enabled ? "Desligar microfone" : "Ligar microfone") : "Microfone indisponível";
+    bc.title = cam ? (cam.enabled ? "Desligar câmera" : "Ligar câmera") : "Câmera indisponível";
+  }
+
+  $("#btMic").addEventListener("click", () => {
+    const tr = net.stream && net.stream.getAudioTracks()[0];
+    if (tr) tr.enabled = !tr.enabled;
+    atualizarBotoesMidia();
+  });
+  $("#btCam").addEventListener("click", () => {
+    const tr = net.stream && net.stream.getVideoTracks()[0];
+    if (tr) tr.enabled = !tr.enabled;
+    atualizarBotoesMidia();
+  });
+  $("#btTam").addEventListener("click", () => { $("#palco").classList.toggle("grande"); });
+  $("#btSom").addEventListener("click", () => {
+    document.querySelectorAll("#palcoVideos video").forEach(v => { const p = v.play(); if (p && p.catch) p.catch(() => {}); });
+    $("#btSom").hidden = true;
+  });
+
+  // =========================================================
+  //  TELAS
+  // =========================================================
+  function render() {
+    let html;
+    if (ui.tela && !(net.ativo)) {
+      html = { criar: telaCriarSala, entrar: telaEntrarSala, conectando: telaConectando, encerrado: telaEncerrado }[ui.tela]();
+    } else if (net.ativo && net.anfitriao) {
+      // O anfitrião também é jogador: a tela dele só mostra o que ele pode ver
+      const real = estado;
+      estado = vistaPara(net.meuId);
+      try { html = telaDoJogo(); } finally { estado = real; }
+    } else {
+      html = telaDoJogo();
+    }
+    app.innerHTML = html;
+    const r = estado.r;
+    const chave = [ui.tela, estado.fase, estado.rodada, r && r.idxRevelar, r && r.idxVoto, r && r.idxChute].join("|");
+    if (chave !== ui.chaveTela) { ui.chaveTela = chave; window.scrollTo({ top: 0 }); if (estado.fase === "final") confete(); }
+    const foco = $("[data-foco]");
+    if (foco && !foco.value) foco.focus();
+  }
+
+  function telaDoJogo() {
+    const f = estado.fase;
+    if (online()) {
+      const t = { lobby: telaLobbyOnline, revelar: telaRevelarOnline, votacao: telaVotacaoOnline, chute: telaChuteOnline }[f];
+      if (t) return t();
+    }
+    const telas = { lobby: telaLobby, revelar: telaRevelar, discussao: telaDiscussao, votacao: telaVotacao, resultado: telaResultado, chute: telaChute, placar: telaPlacar, final: telaFinal };
+    return (telas[f] || telaLobby)();
+  }
+
+  const aguardando = (txt) => `<p class="aguarde">⏳ ${txt || "Aguardando o anfitrião…"}</p>`;
 
   function barraRodada() {
     const t = estado.config.rodadas;
-    return `<div class="barra-rodada"><span>Rodada ${estado.rodada} de ${t}</span><span>${estado.jogadores.length} jogadores</span></div>
+    return `<div class="barra-rodada"><span>Rodada ${estado.rodada} de ${t}</span><span>${online() ? `Sala ${esc(net.codigo)} · ` : ""}${estado.jogadores.length} jogadores</span></div>
       <div class="progresso"><div style="width:${Math.min(100, (estado.rodada / t) * 100)}%"></div></div>`;
   }
 
   function listaJogadores(podeRemover) {
     if (!estado.jogadores.length) return `<p class="vazio">Ninguém entrou ainda. Adicione pelo menos 3 jogadores 👆</p>`;
     return `<ul class="jogadores">${estado.jogadores.map(j => `
-      <li class="jogador">${avatar(j.id)}<span class="nome">${esc(j.nome)}</span>
+      <li class="jogador">${avatar(j.id)}<span class="nome">${esc(j.nome)}${online() && j.id === net.meuId ? " (você)" : ""}</span>
+        ${online() ? `<span class="extra">${j.online ? "🟢 on" : "⚪ saiu"}</span>` : ""}
         ${estado.fase !== "lobby" ? `<span class="extra">${j.pontos} pts</span>` : ""}
-        ${podeRemover ? `<button class="btn icone fantasma" data-acao="remover" data-id="${j.id}" aria-label="Remover ${esc(j.nome)}">✕</button>` : ""}
+        ${podeRemover && !(online() && j.id === net.meuId) ? `<button class="btn icone fantasma" data-acao="remover" data-id="${j.id}" aria-label="Remover ${esc(j.nome)}">✕</button>` : ""}
       </li>`).join("")}</ul>`;
   }
 
   function formEntrada() {
-    return `<form class="linha" data-form="entrar" autocomplete="off">
+    return `<form class="linha" data-form="entrar-local" autocomplete="off">
         <input class="cresce" type="text" id="novoNome" maxlength="20" placeholder="Nome de quem está entrando..." enterkeyhint="done">
         <button class="btn primario" type="submit">Entrar</button>
-      </form><div id="erroNome" class="ajuda" style="color:#ff8fa8;min-height:18px;margin-top:6px"></div>`;
+      </form><div id="erroNome" class="ajuda erro"></div>`;
   }
 
-  function telaLobby() {
+  function secaoConfig() {
     const c = estado.config;
-    const n = estado.jogadores.length;
+    const n = ativosIds().length;
     const maxImp = maxImpostores(n);
     const cats = BANCO.map(cat => `<button class="chip ${c.categorias.includes(cat.id) ? "ativo" : ""}" data-acao="cat" data-id="${cat.id}">${cat.icone} ${esc(cat.nome)}</button>`).join("");
     const qtdPalavras = categoriasAtivas().reduce((s, x) => s + x.palavras.length, 0);
     return `
-      <header class="topo">
-        <div class="logo">🕵️</div>
-        <h1 class="titulo">IMPOSTOR</h1>
-        <p class="subtitulo">Todo mundo sabe a palavra… menos o impostor.</p>
-      </header>
-
-      <section class="cartao">
-        <h2>👥 Quem vai jogar? <span class="contador">${n} ${n === 1 ? "jogador" : "jogadores"}</span></h2>
-        ${formEntrada()}
-        ${listaJogadores(true)}
-      </section>
-
       <section class="cartao config">
         <h2>⚙️ Configurações</h2>
         <div class="campo">
@@ -355,13 +833,13 @@
             ${[0, 1, 2, 3, 5].map(v => `<button class="${c.tempo === v ? "ativo" : ""}" data-acao="tempo" data-v="${v}">${v === 0 ? "Livre" : v + " min"}</button>`).join("")}
           </div>
         </div>
-        <div class="campo">
+        ${online() ? "" : `<div class="campo">
           <span class="rotulo">🗳️ Votação</span>
           <div class="segmentado">
             <button class="${c.votacao === "secreta" ? "ativo" : ""}" data-acao="votacao" data-v="secreta">Secreta (no celular)</button>
             <button class="${c.votacao === "grupo" ? "ativo" : ""}" data-acao="votacao" data-v="grupo">Em grupo (mãos)</button>
           </div>
-        </div>
+        </div>`}
         <div class="campo">
           <span class="rotulo">🗂️ Temas <small class="ajuda">(${c.categorias.length ? c.categorias.length + " escolhidos" : "todos"} · ${qtdPalavras} palavras)</small></span>
           <div class="opcoes">
@@ -369,8 +847,48 @@
             ${cats}
           </div>
         </div>
+      </section>`;
+  }
+
+  function resumoConfig() {
+    const c = estado.config;
+    const temas = c.categorias.length ? c.categorias.map(id => { const k = categoriaPorId(id); return k ? k.icone + " " + k.nome : ""; }).join(", ") : "🌈 Tudo misturado";
+    return `<section class="cartao"><h2>⚙️ Regras da sala</h2>
+      <div class="estatisticas">
+        <div class="estat"><div class="r">🎭 Impostores</div><div class="v">${c.impostores}</div></div>
+        <div class="estat"><div class="r">🔁 Rodadas</div><div class="v">${c.rodadas}</div></div>
+        <div class="estat"><div class="r">💡 Dicas</div><div class="v">${c.dicas || "Nenhuma"}</div></div>
+        <div class="estat"><div class="r">⏱️ Discussão</div><div class="v">${c.tempo ? c.tempo + " min" : "Livre"}</div></div>
+      </div><p class="ajuda">Temas: ${esc(temas)}</p></section>`;
+  }
+
+  function cabecalho(sub) {
+    return `<header class="topo">
+        <div class="logo">🕵️</div>
+        <h1 class="titulo">IMPOSTOR</h1>
+        <p class="subtitulo">${sub || "Todo mundo sabe a palavra… menos o impostor."}</p>
+      </header>`;
+  }
+
+  function telaLobby() {
+    const n = estado.jogadores.length;
+    return `${cabecalho()}
+      <section class="cartao cartao-online">
+        <h2>📹 Jogar online com vídeo</h2>
+        <p class="ajuda" style="margin-top:0">Cada um no seu celular, com <b>câmera e microfone ligados</b>. Crie a sala e mande o código ou o link pra galera.</p>
+        <div class="acoes duas">
+          <button class="btn primario" data-acao="tela-criar">➕ Criar sala</button>
+          <button class="btn verde" data-acao="tela-entrar">🔑 Entrar com código</button>
+        </div>
       </section>
 
+      <section class="cartao">
+        <h2>📱 Ou num celular só <span class="contador">${n} ${n === 1 ? "jogador" : "jogadores"}</span></h2>
+        <p class="ajuda" style="margin-top:0">Todo mundo junto, passando o celular de mão em mão.</p>
+        ${formEntrada()}
+        ${listaJogadores(true)}
+      </section>
+      ${secaoConfig()}
       ${n < 3 ? `<p class="aviso">Precisa de pelo menos 3 jogadores para começar.</p>` : ""}
       <div class="acoes">
         <button class="btn primario grande" data-acao="comecar" ${n < 3 ? "disabled" : ""}>🚀 Começar jogo</button>
@@ -378,9 +896,103 @@
       ${rodape()}`;
   }
 
+  function telaCriarSala() {
+    let nome = ""; try { nome = localStorage.getItem(CHAVE_NOME) || ""; } catch (e) { /* ignora */ }
+    return `${cabecalho("Criar sala online")}
+      <section class="cartao">
+        <h2>➕ Criar sala</h2>
+        <form data-form="criar" autocomplete="off" class="config">
+          <div class="campo"><label for="fNome">Seu nome</label><input type="text" id="fNome" maxlength="20" value="${esc(nome)}" placeholder="Como te chamam?" data-foco></div>
+          <p class="ajuda">📹 Sua câmera e microfone vão ligar. O navegador vai pedir permissão: toque em <b>Permitir</b>.</p>
+          ${ui.erro ? `<p class="aviso">${esc(ui.erro)}</p>` : ""}
+          <button class="btn primario grande" type="submit">📹 Criar sala</button>
+        </form>
+      </section>
+      <div class="acoes"><button class="btn fantasma" data-acao="voltar">← Voltar</button></div>`;
+  }
+
+  function telaEntrarSala() {
+    let nome = ""; try { nome = localStorage.getItem(CHAVE_NOME) || ""; } catch (e) { /* ignora */ }
+    return `${cabecalho("Entrar numa sala")}
+      <section class="cartao">
+        <h2>🔑 Entrar na sala</h2>
+        <form data-form="entrar-sala" autocomplete="off" class="config">
+          <div class="campo"><label for="fCodigo">Código da sala</label><input type="text" id="fCodigo" class="codigo-input" maxlength="4" value="${esc(ui.codigo)}" placeholder="ABCD" autocapitalize="characters" ${ui.codigo ? "" : "data-foco"}></div>
+          <div class="campo"><label for="fNome">Seu nome</label><input type="text" id="fNome" maxlength="20" value="${esc(nome)}" placeholder="Como te chamam?" ${ui.codigo ? "data-foco" : ""}></div>
+          <p class="ajuda">📹 Sua câmera e microfone vão ligar. O navegador vai pedir permissão: toque em <b>Permitir</b>.</p>
+          ${ui.erro ? `<p class="aviso">${esc(ui.erro)}</p>` : ""}
+          <button class="btn verde grande" type="submit">📹 Entrar com vídeo</button>
+        </form>
+      </section>
+      <div class="acoes"><button class="btn fantasma" data-acao="voltar">← Voltar</button></div>`;
+  }
+
+  function telaConectando() {
+    return `${cabecalho()}<section class="cartao centro"><div class="girando">🛰️</div><h2 style="justify-content:center">${esc(ui.msg)}</h2>
+      <p class="ajuda">Se o navegador perguntar, permita o uso da câmera e do microfone.</p></section>`;
+  }
+
+  function telaEncerrado() {
+    return `${cabecalho()}<section class="cartao centro"><h2 style="justify-content:center">📴 ${esc(ui.msg)}</h2>
+      <div class="acoes"><button class="btn primario grande" data-acao="tela-entrar">🔑 Entrar em outra sala</button>
+      <button class="btn fantasma" data-acao="voltar">🏠 Início</button></div></section>`;
+  }
+
+  function caixaConvite() {
+    return `<section class="cartao convite centro">
+        <p class="ajuda" style="margin:0">Código da sala</p>
+        <div class="codigo">${esc(net.codigo)}</div>
+        <p class="ajuda">Quem quiser entrar abre o jogo, toca em <b>Entrar com código</b> e digita esse código — ou usa o link.</p>
+        <div class="acoes duas"><button class="btn" data-acao="compartilhar">📤 Enviar convite</button><button class="btn fantasma" data-acao="copiar">📋 Copiar link</button></div>
+      </section>`;
+  }
+
+  function telaLobbyOnline() {
+    const n = ativosIds().length;
+    const host = net.anfitriao;
+    return `${cabecalho(host ? "Você é o anfitrião da sala" : "Você está na sala")}
+      ${caixaConvite()}
+      <section class="cartao">
+        <h2>👥 Na sala <span class="contador">${n} ${n === 1 ? "conectado" : "conectados"}</span></h2>
+        ${listaJogadores(host)}
+      </section>
+      ${host ? secaoConfig() : resumoConfig()}
+      ${host
+        ? `${n < 3 ? `<p class="aviso">Precisa de pelo menos 3 pessoas conectadas para começar.</p>` : ""}
+           <div class="acoes"><button class="btn primario grande" data-acao="comecar" ${n < 3 ? "disabled" : ""}>🚀 Começar jogo</button></div>`
+        : aguardando("Aguardando o anfitrião começar o jogo…")}
+      ${rodape()}`;
+  }
+
   function rodape() {
+    const sair = online() ? `<button data-acao="sair-online">${net.anfitriao ? "Encerrar sala" : "Sair da sala"}</button>`
+      : (estado.fase !== "lobby" ? `<button data-acao="sair">Encerrar partida</button>` : "");
     return `<p class="rodape"><button data-acao="ajuda">Como jogar</button> · ${TOTAL_PALAVRAS} palavras em ${BANCO.length} temas
-      ${estado.fase !== "lobby" ? ` · <button data-acao="sair">Encerrar partida</button>` : ""}</p>`;
+      ${sair ? " · " + sair : ""}</p>`;
+  }
+
+  // Carta secreta (igual para os dois modos)
+  function cartaHTML(m) {
+    const cat = m.categoria ? categoriaPorId(m.categoria) : null;
+    if (m.impostor) {
+      const dicas = m.dicas || [];
+      const outros = m.parceiros || [];
+      return `<div class="carta-segredo impostor">
+          <div class="emoji">🎭</div>
+          <div class="rotulo">Você é o</div>
+          <div class="palavra">IMPOSTOR</div>
+          ${cat ? `<div class="categoria">${cat.icone} Tema: ${esc(cat.nome)}</div>` : ""}
+          ${dicas.length ? `<div class="rotulo" style="margin-top:10px">💡 Dica${dicas.length > 1 ? "s" : ""}</div><div class="dicas">${dicas.map(d => `<span class="dica">${esc(d)}</span>`).join("")}</div>` : ""}
+          ${outros.length ? `<div class="parceiros">🤝 Parceiro${outros.length > 1 ? "s" : ""}: <b>${outros.map(x => esc(nomeDe(x))).join(", ")}</b></div>` : ""}
+          <p class="ajuda" style="color:rgba(255,255,255,.8)">Disfarce! Descubra a palavra pelas pistas dos outros.</p>
+        </div>`;
+    }
+    return `<div class="carta-segredo inocente">
+        <div class="rotulo">A palavra secreta é</div>
+        <div class="palavra">${esc(m.palavra)}</div>
+        ${cat ? `<div class="categoria">${cat.icone} ${esc(cat.nome)}</div>` : ""}
+        <p class="ajuda" style="color:rgba(255,255,255,.8)">Dê pistas sem entregar a palavra para o impostor.</p>
+      </div>`;
   }
 
   function telaRevelar() {
@@ -399,39 +1011,53 @@
         </div>${rodape()}`;
     }
     const ehImp = r.impostores.includes(id);
-    const cat = categoriaPorId(r.categoria);
     const ultimo = r.idxRevelar === r.ordem.length - 1;
-    let carta;
-    if (ehImp) {
-      const dicas = r.dicasPorImpostor[id] || [];
-      const outros = r.impostores.filter(x => x !== id);
-      carta = `<div class="carta-segredo impostor">
-          <div class="emoji">🎭</div>
-          <div class="rotulo">Você é o</div>
-          <div class="palavra">IMPOSTOR</div>
-          ${estado.config.mostrarCategoria ? `<div class="categoria">${cat.icone} Tema: ${esc(cat.nome)}</div>` : ""}
-          ${dicas.length ? `<div class="rotulo" style="margin-top:10px">💡 Dica${dicas.length > 1 ? "s" : ""}</div><div class="dicas">${dicas.map(d => `<span class="dica">${esc(d)}</span>`).join("")}</div>` : ""}
-          ${estado.config.impostoresSeConhecem && outros.length ? `<div class="parceiros">🤝 Parceiro${outros.length > 1 ? "s" : ""}: <b>${outros.map(x => esc(nomeDe(x))).join(", ")}</b></div>` : ""}
-          <p class="ajuda" style="color:rgba(255,255,255,.8)">Disfarce! Descubra a palavra pelas pistas dos outros.</p>
-        </div>`;
-    } else {
-      carta = `<div class="carta-segredo inocente">
-          <div class="rotulo">A palavra secreta é</div>
-          <div class="palavra">${esc(r.palavra)}</div>
-          <div class="categoria">${cat.icone} ${esc(cat.nome)}</div>
-          <p class="ajuda" style="color:rgba(255,255,255,.8)">Dê pistas sem entregar a palavra para o impostor.</p>
-        </div>`;
-    }
+    const carta = ehImp
+      ? cartaHTML({ impostor: true, categoria: estado.config.mostrarCategoria ? r.categoria : null, dicas: r.dicasPorImpostor[id], parceiros: estado.config.impostoresSeConhecem ? r.impostores.filter(x => x !== id) : [] })
+      : cartaHTML({ impostor: false, palavra: r.palavra, categoria: r.categoria });
     return `${barraRodada()}
       <div class="centro"><h2 style="margin-top:14px">${esc(j.nome)}</h2>${carta}
         <div class="acoes"><button class="btn grande ${ultimo ? "verde" : "primario"}" data-acao="esconder">🙈 Esconder ${ultimo ? "e começar a discussão" : "e passar"}</button></div>
       </div>`;
   }
 
+  function listaStatus(ids, feito, txtFeito, txtFalta) {
+    return `<ul class="status">${ids.map(id => `<li>${avatar(id)} <span>${esc(nomeDe(id))}</span>
+      <b>${feito(id) ? txtFeito : estaOnline(id) ? txtFalta : "⚪ desconectado"}</b></li>`).join("")}</ul>`;
+  }
+
+  function avisoEspectador() {
+    return `<section class="cartao centro"><h2 style="justify-content:center">👀 Você chegou no meio da rodada</h2>
+      <p>Assista e participe da conversa — você entra no jogo a partir da próxima rodada.</p></section>`;
+  }
+
+  function telaRevelarOnline() {
+    const r = estado.r;
+    const me = r.minha || {};
+    const host = net.anfitriao;
+    const status = `<section class="cartao"><h2>✅ Quem já viu a carta</h2>${listaStatus(r.participantes, id => r.prontos.includes(id), "✅ pronto", "⏳ vendo…")}
+        ${host ? `<div class="acoes"><button class="btn fantasma" data-acao="o-discussao">⏭ Começar a discussão agora</button></div>` : ""}</section>`;
+    if (me.espectador) return `${barraRodada()}${avisoEspectador()}${status}${rodape()}`;
+    const pronto = r.prontos.includes(net.meuId);
+    return `${barraRodada()}
+      <div class="centro">
+        <h2 style="margin-top:14px">🤫 Sua carta secreta</h2>
+        <p class="subtitulo">Só você está vendo. Cuidado com a câmera! 😉</p>
+        ${ui.revelado ? cartaHTML(me) : `<button class="carta-virada" data-acao="o-ver"><span>🂠</span><b>Toque para ver sua carta</b></button>`}
+        <div class="acoes ${ui.revelado ? "duas" : ""}">
+          ${ui.revelado ? `<button class="btn fantasma" data-acao="o-ver">🙈 Esconder</button>` : ""}
+          <button class="btn verde ${ui.revelado ? "" : "grande"}" data-acao="o-pronto" ${pronto ? "disabled" : ""}>${pronto ? "✅ Pronto!" : "✅ Já vi, estou pronto"}</button>
+        </div>
+      </div>
+      ${status}${rodape()}`;
+  }
+
   function telaDiscussao() {
     const r = estado.r;
     const primeiro = r.ordem[0];
     const temTempo = estado.config.tempo > 0;
+    const controla = souAnfitriao();
+    const rest = restanteTimer();
     return `${barraRodada()}
       <div class="centro">
         <section class="cartao">
@@ -439,21 +1065,22 @@
           <p>Cada um fala <b>uma palavra ou frase</b> relacionada à palavra secreta, na ordem abaixo. Depois discutam quem é o impostor.</p>
           <div class="destaque">${avatar(primeiro)} ${esc(nomeDe(primeiro))} começa</div>
           <div class="ordem">${r.ordem.map((id, i) => `<span class="${i === 0 ? "primeiro" : ""}">${i + 1}. ${esc(nomeDe(id))}</span>`).join("")}</div>
-          <p class="ajuda">🎭 ${r.impostores.length} impostor${r.impostores.length > 1 ? "es" : ""} nesta rodada</p>
+          <p class="ajuda">🎭 ${nImp(r)} impostor${nImp(r) > 1 ? "es" : ""} nesta rodada</p>
+          ${online() && r.minha && !r.minha.espectador ? `<details class="relembrar"><summary>🤫 Relembrar minha carta</summary>${cartaHTML(r.minha)}</details>` : ""}
         </section>
         ${temTempo ? `<section class="cartao">
-          <div id="timer" class="timer ${timer.restante <= 10 ? "acabando" : ""}">${formatar(timer.restante)}</div>
-          <div class="acoes duas">
-            <button class="btn" id="btTimer" data-acao="timer">${timer.rodando ? "⏸ Pausar" : timer.restante === timer.total ? "▶ Iniciar" : timer.restante === 0 ? "⏰ Tempo esgotado" : "▶ Continuar"}</button>
+          <div id="timer" class="timer ${rest <= 10 ? "acabando" : ""}">${formatar(rest)}</div>
+          ${controla ? `<div class="acoes duas">
+            <button class="btn" id="btTimer" data-acao="timer">${textoBotaoTimer()}</button>
             <button class="btn fantasma" data-acao="timer-reset">↺ Reiniciar</button>
-          </div></section>` : ""}
-        <div class="acoes"><button class="btn primario grande" data-acao="ir-votacao">🗳️ Ir para a votação</button></div>
+          </div>` : ""}</section>` : ""}
+        ${controla ? `<div class="acoes"><button class="btn primario grande" data-acao="ir-votacao">🗳️ Ir para a votação</button></div>` : aguardando("O anfitrião abre a votação quando todos tiverem falado.")}
       </div>${rodape()}`;
   }
 
   function telaVotacao() {
     const r = estado.r;
-    const k = r.impostores.length;
+    const k = nImp(r);
     if (estado.config.votacao === "grupo") {
       return `${barraRodada()}
         <section class="cartao centro">
@@ -486,6 +1113,28 @@
       </section>`;
   }
 
+  function telaVotacaoOnline() {
+    const r = estado.r;
+    const k = nImp(r);
+    const host = net.anfitriao;
+    const votou = id => (r.jaVotaram || []).includes(id);
+    const status = `<section class="cartao"><h2>🗳️ Quem já votou</h2>${listaStatus(r.participantes, votou, "✅ votou", "⏳ pensando…")}
+      ${host ? `<div class="acoes"><button class="btn fantasma" data-acao="apurar">🔎 Apurar agora</button></div>` : ""}</section>`;
+    if (r.minha && r.minha.espectador) return `${barraRodada()}${avisoEspectador()}${status}${rodape()}`;
+    if (votou(net.meuId)) {
+      return `${barraRodada()}<section class="cartao centro"><div class="resultado-titulo vitoria">✅ Voto enviado!</div>
+        <p>O resultado aparece quando todo mundo votar.</p></section>${status}${rodape()}`;
+    }
+    return `${barraRodada()}
+      <section class="cartao centro">
+        <h2 style="justify-content:center">🕵️ Quem é o impostor?</h2>
+        <p class="subtitulo">Escolha ${k > 1 ? `${k} suspeitos` : "1 suspeito"}. Seu voto é secreto.</p>
+        <div class="grade-votos">${r.participantes.filter(id => id !== net.meuId).map(id => `
+          <button class="voto ${ui.selecao.includes(id) ? "ativo" : ""}" data-acao="o-sel" data-id="${id}">${avatar(id)}<span class="nome">${esc(nomeDe(id))}</span></button>`).join("")}</div>
+        <div class="acoes"><button class="btn primario grande" data-acao="o-votar" ${ui.selecao.length !== k ? "disabled" : ""}>✅ Confirmar voto</button></div>
+      </section>${status}${rodape()}`;
+  }
+
   function telaResultado() {
     const r = estado.r;
     const cat = categoriaPorId(r.categoria);
@@ -505,12 +1154,12 @@
         ${r.empate ? `<p class="aviso">Deu empate na votação — ninguém empatado foi eliminado.</p>` : ""}
         ${!r.acusados.length && !r.empate ? `<p class="aviso">Ninguém foi acusado.</p>` : ""}
         <table class="tabela-votos">${linhas}</table>
-        <div class="acoes">
+        ${souAnfitriao() ? `<div class="acoes">
           ${r.pegos.length
             ? `<button class="btn primario grande" data-acao="ir-chute">🎯 Chance de redenção do impostor</button>`
             : `<button class="btn primario grande" data-acao="placar">📊 Ver placar</button>`}
-        </div>
-      </section>`;
+        </div>` : aguardando()}
+      </section>${online() ? rodape() : ""}`;
   }
 
   function telaChute() {
@@ -544,11 +1193,39 @@
       </section>`;
   }
 
+  function telaChuteOnline() {
+    const r = estado.r;
+    const eu = net.meuId;
+    const todosChutaram = r.pegos.every(id => r.chutes[id] !== undefined);
+    let minha = "";
+    if (r.pegos.includes(eu) && r.chutes[eu] === undefined) {
+      minha = `<section class="cartao centro">
+        <h2 style="justify-content:center">🎯 Te pegaram! Mas dá pra se redimir</h2>
+        <p>Acerte a palavra secreta e ganhe <b>+${PTS.chuteCerto} pontos</b>. Qual era?</p>
+        <div class="grade-votos">${(r.opcoesChute[eu] || []).map(w => `<button class="voto" data-acao="o-chutar" data-w="${esc(w)}"><span class="nome" style="white-space:normal">${esc(w)}</span></button>`).join("")}</div>
+      </section>`;
+    }
+    const lista = r.pegos.map(id => {
+      const c = r.chutes[id];
+      const res = c === undefined ? (estaOnline(id) ? "⏳ pensando…" : "⚪ desconectado")
+        : todosChutaram ? `chutou <b>${esc(c)}</b> ${c === r.palavra ? "🎯 acertou!" : "❌ errou"}` : "✅ já chutou";
+      return `<li>${avatar(id)} <span>${esc(nomeDe(id))}</span> <b>${res}</b></li>`;
+    }).join("");
+    return `${barraRodada()}${minha}
+      <section class="cartao centro">
+        <h2 style="justify-content:center">🎯 Redenção dos impostores</h2>
+        <p>A palavra era <b>${esc(r.palavra)}</b> — quem foi pego tenta adivinhar entre ${(Object.values(r.opcoesChute)[0] || []).length || 8} opções.</p>
+        <ul class="status">${lista}</ul>
+        ${net.anfitriao ? `<div class="acoes"><button class="btn ${todosChutaram ? "primario grande" : "fantasma"}" data-acao="placar">${todosChutaram ? "📊 Ver placar" : "⏭ Pular e ver placar"}</button></div>` : aguardando()}
+      </section>${rodape()}`;
+  }
+
   function telaPlacar() {
     const r = estado.r;
     const fim = estado.rodada >= estado.config.rodadas;
     const rk = ranking();
     const lider = rk[0] ? rk[0].pontos : 0;
+    const controla = souAnfitriao();
     return `${barraRodada()}
       <section class="cartao">
         <h2>📊 Placar ${fim ? "final" : "parcial"}</h2>
@@ -559,19 +1236,21 @@
               ${r && !r.participantes.includes(j.id) ? `<span class="tag ok">novo</span>` : ""}</span>
             <span class="pts">${j.pontos}</span></li>`).join("")}</ol>
       </section>
-      <div class="acoes">
+      ${controla ? `<div class="acoes">
         ${fim
           ? `<button class="btn primario grande" data-acao="final">🏆 Revelar o campeão</button>
              <button class="btn fantasma" data-acao="mais-rodada">➕ Jogar mais uma rodada</button>`
           : `<button class="btn primario grande" data-acao="proxima">▶ Próxima rodada (${estado.rodada + 1}/${estado.config.rodadas})</button>`}
-      </div>
-      <section class="cartao">
+      </div>` : aguardando(fim ? "O anfitrião vai revelar o campeão…" : "O anfitrião vai começar a próxima rodada…")}
+      ${online()
+        ? `${caixaConvite()}${net.anfitriao ? `<details class="cartao"><summary class="ajuda" style="cursor:pointer">Alguém saiu? Remover jogador</summary>${listaJogadores(true)}</details>` : ""}`
+        : `<section class="cartao">
         <h2>🚪 Chegou alguém?</h2>
         <p class="ajuda" style="margin-top:0">Quem entrar agora joga a partir da próxima rodada e também vai ser impostor.</p>
         ${formEntrada()}
         <details style="margin-top:8px"><summary class="ajuda" style="cursor:pointer">Alguém saiu? Remover jogador</summary>${listaJogadores(estado.jogadores.length > 3)}</details>
-      </section>
-      ${!fim ? `<div class="acoes"><button class="btn fantasma" data-acao="final">🏁 Encerrar agora e ver campeão</button></div>` : ""}
+      </section>`}
+      ${!fim && controla ? `<div class="acoes"><button class="btn fantasma" data-acao="final">🏁 Encerrar agora e ver campeão</button></div>` : ""}
       ${rodape()}`;
   }
 
@@ -600,10 +1279,11 @@
       <section class="cartao"><h2>📊 Classificação</h2>
         <ol class="placar">${rk.map((j, i) => `<li><span class="pos">${i + 1}</span>${avatar(j.id)}<span style="flex:1;font-weight:700">${esc(j.nome)}</span><span class="pts">${j.pontos}</span></li>`).join("")}</ol>
       </section>
-      <div class="acoes">
+      ${souAnfitriao() ? `<div class="acoes">
         <button class="btn primario grande" data-acao="revanche">🔁 Revanche (mesmos jogadores)</button>
-        <button class="btn fantasma" data-acao="inicio">🏠 Voltar ao início</button>
-      </div>`;
+        ${online() ? "" : `<button class="btn fantasma" data-acao="inicio">🏠 Voltar ao início</button>`}
+      </div>` : aguardando("O anfitrião pode começar uma revanche…")}
+      ${online() ? rodape() : ""}`;
   }
 
   function abrirAjuda() {
@@ -611,11 +1291,12 @@
     m.innerHTML = `<div class="caixa">
       <h2>🕵️ Como jogar</h2>
       <ol>
-        <li><b>Entrem no jogo:</b> cada pessoa digita o nome. Dá para entrar mais gente entre as rodadas.</li>
+        <li><b>Online com vídeo:</b> alguém cria a sala e manda o código ou o link. Cada um entra pelo seu celular, já com câmera e microfone ligados.</li>
+        <li><b>Num celular só:</b> cada pessoa digita o nome e vocês passam o celular. Dá para entrar mais gente entre as rodadas.</li>
         <li><b>Configurem</b> quantos impostores, quantas rodadas, temas e dicas.</li>
-        <li><b>Passem o celular:</b> cada um vê sua palavra secreta em segredo. O impostor só vê o tema e uma dica vaga.</li>
+        <li><b>Cartas:</b> cada um vê sua palavra secreta em segredo. O impostor só vê o tema e uma dica vaga.</li>
         <li><b>Pistas:</b> na ordem, cada um fala uma palavra relacionada. Nada muito óbvio, senão o impostor descobre!</li>
-        <li><b>Votação:</b> secreta no celular ou em grupo levantando as mãos.</li>
+        <li><b>Votação:</b> secreta (no celular) ou em grupo levantando as mãos.</li>
         <li><b>Redenção:</b> impostor descoberto pode chutar a palavra para ganhar pontos.</li>
         <li>A cada rodada o impostor muda. No fim, <b>quem tiver mais pontos é o campeão</b>! 🏆</li>
       </ol>
@@ -633,6 +1314,7 @@
     m.classList.remove("escondido");
   }
 
+  let confirmarCallback = null;
   function confirmar(texto, ok) {
     const m = $("#modal");
     m.innerHTML = `<div class="caixa centro"><h2>${texto}</h2>
@@ -640,43 +1322,118 @@
     m.classList.remove("escondido");
     confirmarCallback = ok;
   }
-  let confirmarCallback = null;
   function fecharModal() { $("#modal").classList.add("escondido"); confirmarCallback = null; }
+
+  function toast(txt) {
+    let t = $("#toast");
+    if (!t) { t = document.createElement("div"); t.id = "toast"; document.body.appendChild(t); }
+    t.textContent = txt; t.className = "mostra";
+    clearTimeout(toast.h); toast.h = setTimeout(() => { t.className = ""; }, 2200);
+  }
+
+  async function compartilhar(soCopiar) {
+    const url = linkConvite();
+    const texto = `Bora jogar IMPOSTOR comigo! 🕵️ Sala ${net.codigo}`;
+    if (!soCopiar && navigator.share) { try { await navigator.share({ title: "Impostor", text: texto, url }); return; } catch (e) { /* cancelou */ return; } }
+    try { await navigator.clipboard.writeText(url); toast("Link copiado! 📋"); }
+    catch (e) { prompt("Copie o link do convite:", url); }
+  }
 
   // ---------- Eventos ----------
   document.addEventListener("submit", e => {
-    const form = e.target.closest("[data-form=entrar]");
+    const form = e.target.closest("[data-form]");
     if (!form) return;
     e.preventDefault();
-    const input = $("#novoNome");
-    const erro = adicionarJogador(input.value);
-    if (erro) { $("#erroNome").textContent = erro; vibrar(80); return; }
-    render();
-    const novo = $("#novoNome");
-    if (novo) novo.focus();
+    const tipo = form.dataset.form;
+    if (tipo === "entrar-local") {
+      const input = $("#novoNome");
+      const res = adicionarJogador(input.value);
+      if (res.erro) { $("#erroNome").textContent = res.erro; vibrar(80); return; }
+      ajustarImpostores();
+      salvar(); render();
+      const novo = $("#novoNome");
+      if (novo) novo.focus();
+    } else if (tipo === "criar") {
+      iniciarOnline(true, $("#fNome").value);
+    } else if (tipo === "entrar-sala") {
+      ui.codigo = $("#fCodigo").value.trim().toUpperCase();
+      iniciarOnline(false, $("#fNome").value, ui.codigo);
+    }
+  });
+
+  document.addEventListener("input", e => {
+    if (e.target.id === "fCodigo") e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "");
   });
 
   document.addEventListener("change", e => {
     const a = e.target.dataset.acao;
-    if (a === "mostrarCategoria" || a === "impostoresSeConhecem") { estado.config[a] = e.target.checked; salvar(); }
+    if ((a === "mostrarCategoria" || a === "impostoresSeConhecem") && souAnfitriao()) { estado.config[a] = e.target.checked; salvar(); render(); }
   });
+
+  // Ações que um convidado (online) pode fazer no próprio aparelho
+  const ACOES_CONVIDADO = new Set(["o-ver", "o-pronto", "o-sel", "o-votar", "o-chutar", "ajuda", "fechar-modal", "confirmar-ok",
+    "compartilhar", "copiar", "sair-online", "tela-criar", "tela-entrar", "voltar"]);
 
   document.addEventListener("click", e => {
     const el = e.target.closest("[data-acao]");
     if (!el || el.disabled) return;
     const a = el.dataset.acao;
     if (a === "mostrarCategoria" || a === "impostoresSeConhecem") return; // tratado no change
+    if (online() && !net.anfitriao && !ACOES_CONVIDADO.has(a)) return;
     const c = estado.config;
     const r = estado.r;
-    const k = r ? r.impostores.length : 0;
+    const k = r ? nImp(r) : 0;
 
     switch (a) {
-      case "remover": removerJogador(el.dataset.id); break;
+      // --- telas de entrada online ---
+      case "tela-criar": ui.tela = "criar"; ui.erro = ""; render(); return;
+      case "tela-entrar": ui.tela = "entrar"; ui.erro = ""; render(); return;
+      case "voltar": ui.tela = null; ui.erro = ""; render(); return;
+      case "compartilhar": compartilhar(false); return;
+      case "copiar": compartilhar(true); return;
+      case "sair-online":
+        confirmar(net.anfitriao ? "Encerrar a sala para todo mundo?" : "Sair da sala?", sairDoOnline);
+        return;
+
+      // --- ações do jogador no próprio celular (online) ---
+      case "o-ver": ui.revelado = !ui.revelado; vibrar(30); render(); return;
+      case "o-pronto": ui.revelado = false; acaoJogador({ t: "pronto" }); render(); return;
+      case "o-sel": {
+        const id = el.dataset.id;
+        if (ui.selecao.includes(id)) ui.selecao = ui.selecao.filter(x => x !== id);
+        else { ui.selecao.push(id); if (ui.selecao.length > k) ui.selecao.shift(); }
+        render(); return;
+      }
+      case "o-votar":
+        if (ui.selecao.length !== k) return;
+        acaoJogador({ t: "voto", lista: ui.selecao.slice() }); ui.selecao = []; vibrar(60);
+        if (!net.anfitriao) { // mostra "voto enviado" na hora
+          estado.r.jaVotaram = (estado.r.jaVotaram || []).concat(net.meuId); render();
+        }
+        return;
+      case "o-chutar": acaoJogador({ t: "chute", w: el.dataset.w }); vibrar(60); return;
+
+      // --- configuração (anfitrião / modo local) ---
+      case "remover": {
+        const id = el.dataset.id;
+        if (online()) {
+          if (id === net.meuId) return;
+          const j = jog(id);
+          if (j && j.peer && net.conns.get(j.peer)) {
+            const conn = net.conns.get(j.peer);
+            try { conn.send({ t: "removido" }); } catch (err) { /* ignora */ }
+            setTimeout(() => { try { conn.close(); } catch (err) { /* ignora */ } }, 300);
+            net.conns.delete(j.peer); net.ids.delete(j.peer); fecharChamada(j.peer);
+          }
+        }
+        removerJogador(id);
+        break;
+      }
       case "imp-": c.impostores = Math.max(1, c.impostores - 1); break;
-      case "imp+": c.impostores = Math.min(maxImpostores(estado.jogadores.length), c.impostores + 1); break;
+      case "imp+": c.impostores = Math.min(maxImpostores(ativosIds().length), c.impostores + 1); break;
       case "rod-": c.rodadas = Math.max(1, c.rodadas - 1); break;
       case "rod+": c.rodadas = Math.min(50, c.rodadas + 1); break;
-      case "rod=": c.rodadas = Math.max(1, estado.jogadores.length); break;
+      case "rod=": c.rodadas = Math.max(1, ativosIds().length); break;
       case "dicas": c.dicas = +el.dataset.v; break;
       case "tempo": c.tempo = +el.dataset.v; break;
       case "votacao": c.votacao = el.dataset.v; break;
@@ -688,24 +1445,19 @@
       }
       case "cat-todas": c.categorias = []; break;
       case "comecar":
-        if (estado.jogadores.length < 3) return;
-        estado.rodada = 0; estado.fila = []; estado.r = null;
-        estado.jogadores.forEach(j => Object.assign(j, { pontos: 0, vezesImpostor: 0, vitoriasImpostor: 0, acertos: 0 }));
+        if (ativosIds().length < 3) return;
+        ajustarImpostores();
+        zerarPlacar();
         novaRodada();
         break;
+
+      // --- modo local: passar o celular ---
       case "revelar": r.revelado = true; vibrar(40); break;
       case "esconder":
         r.revelado = false;
         if (r.idxRevelar < r.ordem.length - 1) r.idxRevelar++;
-        else { estado.fase = "discussao"; resetarTimer(); }
+        else irParaDiscussao();
         break;
-      case "timer":
-        if (timer.rodando) pararTimer();
-        else if (timer.restante > 0) { timer.rodando = true; timer.intervalo = setInterval(tickTimer, 1000); }
-        atualizarTimerUI();
-        return;
-      case "timer-reset": resetarTimer(); break;
-      case "ir-votacao": estado.fase = "votacao"; r.selecao = []; r.votando = false; r.idxVoto = 0; r.votos = {}; break;
       case "votar": r.votando = true; r.selecao = []; break;
       case "sel": {
         const id = el.dataset.id;
@@ -717,29 +1469,34 @@
         r.votos[r.participantes[r.idxVoto]] = r.selecao.slice();
         r.selecao = []; r.votando = false;
         if (r.idxVoto < r.participantes.length - 1) r.idxVoto++;
-        else { apurarVotos(); }
+        else apurarVotos();
         break;
-      case "apurar": apurarVotos(); break;
-      case "ir-chute": estado.fase = "chute"; r.idxChute = 0; r.chuteAberto = false; break;
       case "abrir-chute": r.chuteAberto = true; break;
       case "chutar": r.chutes[r.pegos[r.idxChute]] = el.dataset.w; vibrar(60); break;
       case "prox-chute":
         if (r.idxChute < r.pegos.length - 1) { r.idxChute++; r.chuteAberto = false; }
         else irParaPlacar();
         break;
+
+      // --- fluxo da rodada (anfitrião / modo local) ---
+      case "o-discussao": if (estado.fase === "revelar") irParaDiscussao(); break;
+      case "timer":
+        if (estado.timer.rodando) pausarTimer(); else iniciarTimer();
+        break;
+      case "timer-reset": resetarTimer(); break;
+      case "ir-votacao": irParaVotacao(); break;
+      case "apurar": apurarVotos(); break;
+      case "ir-chute": estado.fase = "chute"; r.idxChute = 0; r.chuteAberto = false; break;
       case "placar": irParaPlacar(); break;
       case "proxima": novaRodada(); break;
       case "mais-rodada": c.rodadas++; novaRodada(); break;
       case "final": estado.fase = "final"; break;
-      case "revanche":
-        estado.jogadores.forEach(j => Object.assign(j, { pontos: 0, vezesImpostor: 0, vitoriasImpostor: 0, acertos: 0 }));
-        estado.rodada = 0; estado.fila = []; estado.r = null; estado.fase = "lobby";
-        break;
-      case "inicio": estado.fase = "lobby"; estado.rodada = 0; estado.r = null; estado.fila = []; break;
-      case "sair": confirmar("Encerrar a partida e voltar ao início?", () => { estado.fase = "lobby"; estado.rodada = 0; estado.r = null; estado.fila = []; }); return;
+      case "revanche": zerarPlacar(); estado.fase = "lobby"; break;
+      case "inicio": zerarPlacar(); estado.fase = "lobby"; break;
+      case "sair": confirmar("Encerrar a partida e voltar ao início?", () => { zerarPlacar(); estado.fase = "lobby"; salvar(); render(); }); return;
       case "ajuda": abrirAjuda(); return;
       case "fechar-modal": fecharModal(); return;
-      case "confirmar-ok": { const cb = confirmarCallback; fecharModal(); if (cb) cb(); salvar(); render(); return; }
+      case "confirmar-ok": { const cb = confirmarCallback; fecharModal(); if (cb) cb(); return; }
       default: return;
     }
     salvar();
@@ -747,6 +1504,9 @@
   });
 
   $("#modal").addEventListener("click", e => { if (e.target.id === "modal") fecharModal(); });
+  window.addEventListener("beforeunload", e => {
+    if (net.ativo && net.anfitriao && net.conns.size) { e.preventDefault(); e.returnValue = ""; }
+  });
 
   // ---------- Confete ----------
   function confete() {
@@ -768,7 +1528,9 @@
     })(inicio);
   }
 
-  // Se recarregar a página no meio da discussão, o timer volta ao início
-  if (estado.fase === "discussao") resetarTimer();
+  // ---------- Início ----------
+  // Link de convite: ?sala=ABCD abre direto a tela de entrar
+  const salaUrl = new URLSearchParams(location.search).get("sala");
+  if (salaUrl) { ui.tela = "entrar"; ui.codigo = salaUrl.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 4); }
   render();
 })();

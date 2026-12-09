@@ -4,15 +4,26 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#14102a">
-  <meta name="description" content="Jogo do Impostor: descubra quem não sabe a palavra secreta! Jogue com os amigos passando o celular.">
+  <meta name="description" content="Jogo do Impostor: descubra quem não sabe a palavra secreta! Jogue online com vídeo ou passando o celular.">
   <title>Impostor — Quem é o impostor?</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🕵️</text></svg>">
   <link rel="stylesheet" href="css/estilo.css">
 </head>
 <body>
+  <!-- Vídeos de quem está na sala (modo online) -->
+  <section id="palco" class="palco escondido" aria-label="Vídeo dos jogadores">
+    <div id="palcoVideos" class="palco-videos"></div>
+    <div class="palco-ctrl">
+      <button id="btMic" class="btn icone" title="Microfone">🎤</button>
+      <button id="btCam" class="btn icone" title="Câmera">📷</button>
+      <button id="btTam" class="btn icone" title="Aumentar/diminuir vídeos">⤢</button>
+      <button id="btSom" class="btn pequeno primario" hidden>🔊 Ativar som</button>
+    </div>
+  </section>
   <main id="app" aria-live="polite"></main>
   <div id="modal" class="modal escondido" role="dialog" aria-modal="true"></div>
   <canvas id="confete" aria-hidden="true"></canvas>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script src="js/palavras.js"></script>
   <script src="js/jogo.js"></script>
 </body>
