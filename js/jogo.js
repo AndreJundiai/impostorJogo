@@ -12,6 +12,9 @@
   const CHAVE = "impostor:v1";
   const CHAVE_NOME = "impostor:nome";
   const PREFIXO_SALA = "impjogo-";
+  // Dentro do Claude (artifact) não há câmera, microfone nem WebRTC: só o modo de um celular só.
+  const SEM_ONLINE = window.MODO_ARTEFATO === true;
+  const SITE_ONLINE = "https://andrejundiai.github.io/impostorJogo/";
   const CORES = ["#ff3d6e", "#4cc9f0", "#2ee59d", "#ffd23f", "#b15cff", "#ff7a59", "#3a86ff", "#f72585",
     "#06d6a0", "#ff9f1c", "#8338ec", "#ef476f", "#118ab2", "#e76f51", "#43aa8b", "#f15bb5"];
 
@@ -927,15 +930,23 @@
 
   function telaLobby() {
     const n = estado.jogadores.length;
-    return `${cabecalho()}
-      <section class="cartao cartao-online">
+    const cartaoOnline = SEM_ONLINE
+      ? `<section class="cartao cartao-online">
+        <h2>📹 Quer jogar online com vídeo?</h2>
+        <p class="ajuda" style="margin-top:0">Aqui dentro do Claude a câmera e o microfone ficam bloqueados. Para cada um jogar no seu celular, com vídeo e áudio, abra o jogo no site:</p>
+        <p style="margin:0"><a class="btn verde" href="${SITE_ONLINE}" target="_blank" rel="noopener">🌐 Abrir o site do jogo</a></p>
+        <p class="ajuda">${SITE_ONLINE}</p>
+      </section>`
+      : `<section class="cartao cartao-online">
         <h2>📹 Jogar online com vídeo</h2>
         <p class="ajuda" style="margin-top:0">Cada um no seu celular, com <b>câmera e microfone ligados</b>. Crie a sala e mande o código ou o link pra galera.</p>
         <div class="acoes duas">
           <button class="btn primario" data-acao="tela-criar">➕ Criar sala</button>
           <button class="btn verde" data-acao="tela-entrar">🔑 Entrar com código</button>
         </div>
-      </section>
+      </section>`;
+    return `${cabecalho()}
+      ${cartaoOnline}
 
       <section class="cartao">
         <h2>📱 Ou num celular só <span class="contador">${n} ${n === 1 ? "jogador" : "jogadores"}</span></h2>
@@ -1650,6 +1661,6 @@
   // ---------- Início ----------
   // Link de convite: ?sala=ABCD abre direto a tela de entrar
   const salaUrl = new URLSearchParams(location.search).get("sala");
-  if (salaUrl) { ui.tela = "entrar"; ui.codigo = salaUrl.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 4); }
+  if (salaUrl && !SEM_ONLINE) { ui.tela = "entrar"; ui.codigo = salaUrl.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 4); }
   render();
 })();

@@ -322,3 +322,4 @@ input[type=text]:focus { border-color: var(--primaria); }
 .so-instalavel { display: none; }
 body.pode-instalar .so-instalavel { display: inline; }
 @media (display-mode: standalone) { body.pode-instalar .so-instalavel { display: none; } }
+a.btn { text-decoration: none; }
