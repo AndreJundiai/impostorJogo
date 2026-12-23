@@ -131,4 +131,29 @@ test("modo local", { skip: !A.playwright && "Playwright não instalado" }, async
     assert.match(await p.textContent('[data-acao="som"]'), /desligado/, "preferência de som fica salva");
     assert.deepStrictEqual(p.erros, []);
   });
+  await t.test("histórico mostra palavra e impostor de cada rodada; revanche não repete palavras", async () => {
+    const p = await A.novaPagina(nav.browser, nav.url);
+    await A.adicionarJogadores(p, NOMES.slice(0, 3));
+    const palavras = [];
+    for (let rodada = 1; rodada <= 2; rodada++) {
+      await p.click(rodada === 1 ? '[data-acao="comecar"]' : '[data-acao="proxima"]');
+      const { impostores, palavra } = await A.revelarTodos(p);
+      palavras.push(palavra);
+      await A.falarTodos(p);
+      await p.click('[data-acao="ir-votacao"]');
+      await A.votarTodos(p, ops => (ops.includes(impostores[0]) ? impostores[0] : ops[0]));
+      await p.click('[data-acao="placar"]');
+      const hist = await p.textContent(".historico");
+      assert.match(hist, new RegExp(`Histórico das rodadas \\(${rodada}\\)`));
+      assert.ok(hist.includes(palavra), `histórico tem a palavra ${palavra}`);
+      assert.ok(hist.includes(impostores[0]) && hist.includes("pego"), "histórico tem o impostor pego");
+    }
+    await p.click('[data-acao="final"]');
+    assert.ok(await p.$(".historico[open]"), "na tela final o histórico já vem aberto");
+    await p.click('[data-acao="revanche"]');
+    const usadas = await p.evaluate(() => JSON.parse(localStorage.getItem("impostor:v1")).usadas);
+    for (const w of palavras) assert.ok(usadas.includes(w), "revanche lembra as palavras usadas");
+    assert.strictEqual(await p.$(".historico"), null, "revanche zera o histórico");
+    assert.deepStrictEqual(p.erros, []);
+  });
 });

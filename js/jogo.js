@@ -41,7 +41,7 @@
 
   function novoEstado(jogadores, config) {
     return {
-      fase: "lobby", jogadores: jogadores || [], config: config || configPadrao(), rodada: 0, fila: [], usadas: [], r: null, seq: 1,
+      fase: "lobby", jogadores: jogadores || [], config: config || configPadrao(), rodada: 0, fila: [], usadas: [], r: null, seq: 1, historico: [],
       timer: { rodando: false, restante: 0, fim: 0 }
     };
   }
@@ -70,6 +70,7 @@
     s.fila = Array.isArray(s.fila) ? s.fila.filter(id => ids.has(id)) : [];
     s.usadas = Array.isArray(s.usadas) ? s.usadas.filter(w => typeof w === "string") : [];
     s.rodada = num(s.rodada, 0, 999, 0);
+    s.historico = Array.isArray(s.historico) ? s.historico.filter(h => h && typeof h.palavra === "string" && Array.isArray(h.impostores)).slice(-100) : [];
     s.seq = Math.max(num(s.seq, 1, 1e6, 1), ...s.jogadores.map(j => (+String(j.id).replace(/\D/g, "") || 0) + 1));
     s.timer = s.timer && typeof s.timer === "object" ? s.timer : { rodando: false, restante: 0, fim: 0 };
     const r = s.r;
@@ -164,7 +165,8 @@
 
   function zerarPlacar() {
     estado.jogadores.forEach(j => Object.assign(j, { pontos: 0, vezesImpostor: 0, vitoriasImpostor: 0, acertos: 0 }));
-    estado.rodada = 0; estado.fila = []; estado.usadas = []; estado.r = null;
+    estado.rodada = 0; estado.fila = []; estado.r = null; estado.historico = [];
+    // "usadas" é mantida: numa revanche as palavras da partida anterior não se repetem (o sorteio recomeça sozinho se esgotar)
   }
 
   // ---------- Rodadas ----------
@@ -311,6 +313,11 @@
     Object.keys(g).forEach(id => { if (jog(id)) jog(id).pontos += g[id]; });
     r.ganhos = g;
     r.pontuado = true;
+    // Guarda o resumo da rodada (com nomes, para continuar legível se alguém sair)
+    estado.historico = (estado.historico || []).concat({
+      n: estado.rodada, palavra: r.palavra, categoria: r.categoria,
+      impostores: r.impostores.map(id => ({ nome: jog(id) ? jog(id).nome : "?", pego: r.pegos.includes(id), acertou: !!(r.acertou && r.acertou[id]) }))
+    }).slice(-100);
   }
 
   function irParaPlacar() {
@@ -1382,6 +1389,17 @@
       </section>${rodape()}`;
   }
 
+  function historicoHTML(aberto) {
+    const h = estado.historico || [];
+    if (!h.length) return "";
+    const linhas = h.slice().reverse().map(x => {
+      const cat = categoriaPorId(x.categoria);
+      const imp = x.impostores.map(i => `<b>${esc(i.nome)}</b> ${i.pego ? "🚨 pego" : "😈 escapou" + (i.acertou ? " e acertou a palavra" : "")}`).join(" · ");
+      return `<li><span class="h-n">${x.n}</span><span class="cresce"><span class="h-palavra">${cat ? cat.icone + " " : ""}${esc(x.palavra)}</span><span class="h-imp">${imp}</span></span></li>`;
+    }).join("");
+    return `<details class="cartao historico"${aberto ? " open" : ""}><summary><h2>📜 Histórico das rodadas (${h.length})</h2></summary><ol>${linhas}</ol></details>`;
+  }
+
   function telaPlacar() {
     const r = estado.r;
     const fim = estado.rodada >= estado.config.rodadas;
@@ -1412,6 +1430,7 @@
         ${formEntrada()}
         <details style="margin-top:8px"><summary class="ajuda" style="cursor:pointer">Alguém saiu? Remover jogador</summary>${listaJogadores(estado.jogadores.length > 3)}</details>
       </section>`}
+      ${historicoHTML(false)}
       ${!fim && controla ? `<div class="acoes"><button class="btn fantasma" data-acao="final">🏁 Encerrar agora e ver campeão</button></div>` : ""}
       ${rodape()}`;
   }
@@ -1441,6 +1460,7 @@
       <section class="cartao"><h2>📊 Classificação</h2>
         <ol class="placar">${rk.map((j, i) => `<li><span class="pos">${i + 1}</span>${avatar(j.id)}<span style="flex:1;font-weight:700">${esc(j.nome)}</span><span class="pts">${j.pontos}</span></li>`).join("")}</ol>
       </section>
+      ${historicoHTML(true)}
       ${souAnfitriao() ? `<div class="acoes">
         <button class="btn primario grande" data-acao="revanche">🔁 Revanche (mesmos jogadores)</button>
         ${online() ? "" : `<button class="btn fantasma" data-acao="inicio">🏠 Voltar ao início</button>`}
