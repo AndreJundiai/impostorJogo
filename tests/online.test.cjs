@@ -104,4 +104,30 @@ test("modo online", { skip: (!A.playwright && "Playwright não instalado") || (!
     assert.strictEqual(pl.find(j => j.nome === imp.nome).pontos, 5);
     for (const p of todos) assert.deepStrictEqual(p.erros, [], p.nome);
   });
+  await t.test("conexão cai e o convidado volta sozinho, com o mesmo lugar e os mesmos pontos", async () => {
+    const [host, bruno] = todos;
+    const pontosAntes = await host.evaluate(() => window.__impostor.estado().jogadores.find(j => j.nome === "Bruno").pontos);
+    await bruno.evaluate(() => window.__impostor.derrubarConexao());
+    await bruno.waitForSelector("#avisoRede", { timeout: 5000 });
+    await bruno.waitForSelector("#avisoRede", { state: "detached", timeout: 30000 });
+    await bruno.waitForSelector("text=Reconectado", { timeout: 5000 });
+    await host.waitForFunction(() => window.__impostor.estado().jogadores.find(j => j.nome === "Bruno").online, null, { timeout: 10000 });
+    const st = await host.evaluate(() => window.__impostor.estado());
+    assert.strictEqual(st.jogadores.filter(j => j.nome === "Bruno").length, 1, "não duplicou o jogador");
+    assert.strictEqual(st.jogadores.find(j => j.nome === "Bruno").pontos, pontosAntes, "manteve os pontos");
+    // a tela do Bruno volta a acompanhar o jogo
+    const faseHost = st.fase;
+    await bruno.waitForFunction(f => window.__impostor.estado().fase === f, faseHost, { timeout: 10000 });
+    // ninguém recebe a senha de reconexão dos outros
+    const visto = await todos[2].evaluate(() => JSON.stringify(window.__impostor.estado().jogadores));
+    assert.ok(!visto.includes("chave"), "senha de reconexão vazou");
+  });
+
+  await t.test("anfitrião encerra a sala: convidados recebem o aviso na hora (sem ficar reconectando)", async () => {
+    const [host, , carla] = todos;
+    await host.click('[data-acao="sair-online"]');
+    await host.click('[data-acao="confirmar-ok"]');
+    await carla.waitForSelector("text=O anfitrião encerrou a sala", { timeout: 8000 });
+    assert.strictEqual(await carla.evaluate(() => !!document.querySelector("#avisoRede")), false, "aviso de reconexão não deve aparecer");
+  });
 });

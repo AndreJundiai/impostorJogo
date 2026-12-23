@@ -348,3 +348,10 @@ input[type=text]:focus-visible { outline: none; }
 .historico .h-n { min-width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: rgba(255,255,255,.1); font-weight: 800; font-size: .85rem; }
 .historico .h-palavra { display: block; font-weight: 800; }
 .historico .h-imp { display: block; font-size: .88rem; opacity: .85; }
+
+/* ===== Aviso de reconexão ===== */
+.aviso-rede { position: fixed; left: 50%; top: max(10px, env(safe-area-inset-top)); transform: translateX(-50%); z-index: 60;
+  background: #3a2a00; color: #ffd166; border: 1px solid #ffd16688; padding: 10px 16px; border-radius: 999px;
+  font-weight: 700; font-size: .92rem; box-shadow: 0 6px 24px rgba(0,0,0,.4); max-width: calc(100% - 24px); text-align: center; }
+.girando-p { display: inline-block; animation: pulso 1s ease-in-out infinite; }
+@keyframes pulso { 50% { opacity: .35; } }

@@ -101,8 +101,11 @@
     conns: new Map(),    // (anfitrião) peerId -> conexão de dados
     ids: new Map(),      // (anfitrião) peerId -> id do jogador
     hostConn: null,      // (convidado) conexão com o anfitrião
-    stream: null, chamadas: new Map(), wakeLock: null, timeout: null
+    stream: null, chamadas: new Map(), wakeLock: null, timeout: null,
+    chave: "",           // (convidado) senha secreta para voltar à sala no mesmo lugar se a conexão cair
+    reconexao: null      // (convidado) { tentativa, timer } enquanto tenta voltar
   };
+  const ESPERAS_RECONEXAO = [800, 1500, 2500, 4000, 5000, 6000, 8000, 8000]; // ~36 s no total
   // Estado só da tela deste aparelho (não vai para a rede)
   const ui = { tela: null, erro: "", msg: "", codigo: "", revelado: false, selecao: [], chaveTela: "" };
 
@@ -480,13 +483,11 @@
     const peer = new window.Peer(undefined, OPCOES_PEER);
     net.peer = peer;
     net.codigo = codigo;
+    net.chave = Math.random().toString(36).slice(2) + Date.now().toString(36);
     peer.on("open", id => {
       net.meuPeer = id;
-      const conn = peer.connect(PREFIXO_SALA + codigo, { reliable: true });
-      net.hostConn = conn;
-      conn.on("open", () => conn.send({ t: "ola", nome }));
-      conn.on("data", m => aoReceberDoAnfitriao(m, telaOrigem));
-      conn.on("close", () => { if (net.ativo) encerrarComAviso("A conexão com a sala caiu ou o anfitrião encerrou a sala."); });
+      if (net.reconexao) { conectarAoAnfitriao(telaOrigem); return; } // voltou do servidor durante a reconexão
+      conectarAoAnfitriao(telaOrigem);
       net.timeout = setTimeout(() => { if (!net.ativo) falhaOnline(`Não encontrei a sala ${codigo}. Confira o código.`, telaOrigem); }, 20000);
     });
     peer.on("call", aoReceberChamada);
@@ -498,10 +499,55 @@
     });
   }
 
+  function conectarAoAnfitriao(telaOrigem) {
+    const conn = net.peer.connect(PREFIXO_SALA + net.codigo, { reliable: true });
+    net.hostConn = conn;
+    conn.on("open", () => conn.send({ t: "ola", nome: net.meuNome, chave: net.chave }));
+    conn.on("data", m => { if (net.hostConn === conn) aoReceberDoAnfitriao(m, telaOrigem); });
+    const caiu = () => { if (net.ativo && net.hostConn === conn) tentarReconectar(); };
+    conn.on("close", caiu);
+    conn.on("error", caiu);
+  }
+
+  // A conexão com o anfitrião caiu (rede do celular oscilou, tela apagou…): tenta voltar sozinho.
+  function tentarReconectar() {
+    if (!net.ativo || net.anfitriao) return;
+    if (!net.reconexao) { net.reconexao = { tentativa: 0, timer: null }; avisoRede(); }
+    const rc = net.reconexao;
+    clearTimeout(rc.timer);
+    if (rc.tentativa >= ESPERAS_RECONEXAO.length) {
+      net.reconexao = null; avisoRede();
+      encerrarComAviso("Perdi a conexão com a sala. Talvez o anfitrião tenha encerrado ou a internet caiu.");
+      return;
+    }
+    rc.timer = setTimeout(() => {
+      if (!net.ativo || net.reconexao !== rc) return;
+      rc.tentativa++;
+      avisoRede();
+      const peer = net.peer;
+      if (!peer || peer.destroyed) { encerrarComAviso("A conexão com a sala caiu."); return; }
+      if (peer.disconnected) { try { peer.reconnect(); } catch (e) { /* ignora */ } }
+      else { try { if (net.hostConn) net.hostConn.close(); } catch (e) { /* ignora */ } conectarAoAnfitriao(); }
+      tentarReconectar(); // agenda a próxima tentativa; o "bemvindo" cancela
+    }, ESPERAS_RECONEXAO[rc.tentativa]);
+  }
+
+  function avisoRede() {
+    let el = $("#avisoRede");
+    if (!net.reconexao) { if (el) el.remove(); return; }
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "avisoRede"; el.className = "aviso-rede"; el.setAttribute("role", "status");
+      document.body.appendChild(el);
+    }
+    el.innerHTML = `<span class="girando-p">📡</span> Conexão instável — reconectando${net.reconexao.tentativa ? ` (tentativa ${net.reconexao.tentativa})` : ""}…`;
+  }
+
   // --- Anfitrião ---
   function aoConectarJogador(conn) {
     conn.on("data", m => aoReceberDoJogador(conn, m));
-    const saiu = () => jogadorDesconectou(conn.peer);
+    // só marca como desconectado se esta ainda for a conexão atual do jogador (ele pode já ter voltado)
+    const saiu = () => { if (net.conns.get(conn.peer) === conn) jogadorDesconectou(conn.peer); };
     conn.on("close", saiu);
     conn.on("error", saiu);
   }
@@ -510,8 +556,16 @@
     if (!m || typeof m !== "object") return;
     if (m.t === "ola") {
       const nome = String(m.nome || "").trim().replace(/\s+/g, " ").slice(0, 20);
+      const chave = typeof m.chave === "string" ? m.chave.slice(0, 64) : "";
       let j = estado.jogadores.find(x => x.nome.toLowerCase() === nome.toLowerCase());
-      if (j && j.online) { conn.send({ t: "erro", msg: "Já tem alguém com esse nome na sala. Use outro nome." }); return; }
+      const voltando = j && chave && j.chave === chave; // mesma pessoa reconectando
+      if (j && j.online && !voltando) { conn.send({ t: "erro", msg: "Já tem alguém com esse nome na sala. Use outro nome." }); return; }
+      if (j && j.id === net.meuId) { conn.send({ t: "erro", msg: "Esse é o nome do anfitrião. Use outro nome." }); return; }
+      if (voltando && j.peer && j.peer !== conn.peer) {
+        const velha = net.conns.get(j.peer);
+        net.conns.delete(j.peer); net.ids.delete(j.peer); fecharChamada(j.peer);
+        try { if (velha) velha.close(); } catch (e) { /* ignora */ }
+      }
       if (!j) {
         const res = adicionarJogador(nome);
         if (res.erro) { conn.send({ t: "erro", msg: res.erro }); return; }
@@ -519,6 +573,9 @@
       }
       // (se o nome já existia e estava desconectado, a pessoa volta com os mesmos pontos)
       j.peer = conn.peer; j.online = true;
+      if (chave) j.chave = chave;
+      const anterior = net.conns.get(conn.peer);
+      if (anterior && anterior !== conn) { try { anterior.close(); } catch (e) { /* ignora */ } }
       net.conns.set(conn.peer, conn);
       net.ids.set(conn.peer, j.id);
       conn.send({ t: "bemvindo", id: j.id, codigo: net.codigo });
@@ -545,6 +602,7 @@
   function vistaPara(id) {
     const v = JSON.parse(JSON.stringify(estado));
     v.fila = []; v.usadas = [];
+    v.jogadores.forEach(j => { delete j.chave; });
     v.timer = { rodando: estado.timer.rodando, restante: estado.timer.rodando ? Math.max(0, (estado.timer.fim - Date.now()) / 1000) : estado.timer.restante, fim: 0 };
     const r = estado.r;
     if (r) {
@@ -590,6 +648,7 @@
     if (!m || typeof m !== "object") return;
     if (m.t === "bemvindo") {
       clearTimeout(net.timeout);
+      if (net.reconexao) { clearTimeout(net.reconexao.timer); net.reconexao = null; avisoRede(); toast("✅ Reconectado!"); }
       net.ativo = true; net.anfitriao = false; net.meuId = m.id; net.codigo = m.codigo;
       ui.tela = null;
       try { history.replaceState(null, "", `${location.pathname}?sala=${net.codigo}`); } catch (e) { /* ignora */ }
@@ -597,6 +656,8 @@
       falhaOnline(m.msg, telaOrigem);
     } else if (m.t === "removido") {
       encerrarComAviso("O anfitrião tirou você da sala.");
+    } else if (m.t === "encerrada") {
+      encerrarComAviso("O anfitrião encerrou a sala.");
     } else if (m.t === "estado" && net.ativo) {
       const antes = estado;
       estado = m.v;
@@ -614,7 +675,9 @@
   }
 
   function limparOnline() {
+    net.ativo = false; // antes de fechar qualquer conexão: fechar de propósito não é "queda"
     clearTimeout(net.timeout);
+    if (net.reconexao) { clearTimeout(net.reconexao.timer); net.reconexao = null; avisoRede(); }
     net.chamadas.forEach(c => { try { c.close(); } catch (e) { /* ignora */ } });
     net.chamadas.clear();
     net.conns.clear(); net.ids.clear();
@@ -642,7 +705,15 @@
   }
 
   function sairDoOnline() {
-    if (net.hostConn) { try { net.hostConn.close(); } catch (e) { /* ignora */ } }
+    const conn = net.hostConn;
+    net.ativo = false; // impede a reconexão automática ao fechar de propósito
+    if (conn) { try { conn.close(); } catch (e) { /* ignora */ } }
+    // anfitrião avisa todo mundo que a sala acabou (senão os convidados ficariam tentando reconectar)
+    if (net.anfitriao && net.conns.size) {
+      net.conns.forEach(c => { try { c.send({ t: "encerrada" }); } catch (e) { /* ignora */ } });
+      const peer = net.peer; net.peer = null; // dá tempo do aviso sair antes de desligar
+      setTimeout(() => { try { peer.destroy(); } catch (e) { /* ignora */ } }, 600);
+    }
     limparOnline();
     estado = carregar() || novoEstado();
     ui.tela = null;
@@ -1750,7 +1821,8 @@
   }
 
   // Gancho para testes automatizados (desligado no uso normal)
-  if (window.IMPOSTOR_TESTE === true) window.__impostor = { estado: () => estado, vistaPara: id => vistaPara(id), render: () => render() };
+  if (window.IMPOSTOR_TESTE === true) window.__impostor = { estado: () => estado, vistaPara: id => vistaPara(id), render: () => render(),
+    derrubarConexao: () => { if (net.hostConn) net.hostConn.close(); } };
 
   // ---------- Início ----------
   // Link de convite: ?sala=ABCD abre direto a tela de entrar
