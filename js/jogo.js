@@ -380,16 +380,28 @@
       ultimoApito = estado.timer.fim; bipe(); vibrar([300, 120, 300, 120, 600]);
     }
   }, 250);
-  function bipe() {
-    try {
-      const ctx = new (window.AudioContext || window.webkitAudioContext)();
-      [0, .25, .5].forEach((t, i) => {
-        const o = ctx.createOscillator(), gn = ctx.createGain();
-        o.frequency.value = i === 2 ? 880 : 660; o.type = "square";
-        gn.gain.setValueAtTime(.15, ctx.currentTime + t); gn.gain.exponentialRampToValueAtTime(.001, ctx.currentTime + t + .22);
-        o.connect(gn).connect(ctx.destination); o.start(ctx.currentTime + t); o.stop(ctx.currentTime + t + .23);
-      });
-    } catch (e) { /* ignora */ }
+  const som = nome => { try { window.ImpostorSons && window.ImpostorSons.tocar(nome); } catch (e) { /* ignora */ } };
+  const bipe = () => som("alarme");
+
+  // Sons que acompanham as mudanças de tela (vale para todos os aparelhos, inclusive no online)
+  function sonsDaTela() {
+    const r = estado.r;
+    const marca = { fase: estado.fase, rodada: estado.rodada, vez: r ? r.vez : null, nAcertos: r && r.acertou ? Object.keys(r.acertou).length : 0 };
+    const antes = ui.marcaSom;
+    ui.marcaSom = marca;
+    if (!antes || !r) return; // primeira tela: silêncio
+    const mudouFase = marca.fase !== antes.fase || marca.rodada !== antes.rodada;
+    if (mudouFase && marca.fase === "resultado") som(r.pegos && r.impostores && r.pegos.length === r.impostores.length && r.pegos.length ? "descoberto" : "escapou");
+    else if (mudouFase && marca.fase === "final") som("campeao");
+    if (marca.fase === "discussao" && (mudouFase || marca.vez !== antes.vez) && r.ordem && r.vez < r.ordem.length) {
+      const minha = online() && r.ordem[r.vez] === net.meuId;
+      som(minha ? "minhaVez" : "vez");
+      if (minha) vibrar([80, 60, 80]);
+    }
+    if (marca.fase === "chute" && marca.nAcertos > antes.nAcertos) {
+      const local = !online() && chutadores(r)[r.idxChute];
+      som(local ? (r.acertou[local] ? "acerto" : "erro") : (Object.values(r.acertou).some(Boolean) ? "acerto" : "erro"));
+    }
   }
 
   // =========================================================
@@ -824,6 +836,7 @@
     const r = estado.r;
     const chave = [ui.tela, estado.fase, estado.rodada, r && r.idxRevelar, r && r.idxVoto, r && r.idxChute].join("|");
     if (chave !== ui.chaveTela) { ui.chaveTela = chave; window.scrollTo({ top: 0 }); if (estado.fase === "final") confete(); }
+    sonsDaTela();
     const foco = $("[data-foco]");
     if (foco && !foco.value) foco.focus();
   }
@@ -1050,7 +1063,8 @@
   function rodape() {
     const sair = online() ? `<button data-acao="sair-online">${net.anfitriao ? "Encerrar sala" : "Sair da sala"}</button>`
       : (estado.fase !== "lobby" ? `<button data-acao="sair">Encerrar partida</button>` : "");
-    return `<p class="rodape"><button data-acao="ajuda">Como jogar</button><span class="so-instalavel"> · <button data-instalar="abrir">📲 Instalar no celular</button></span> · ${TOTAL_PALAVRAS} palavras em ${BANCO.length} temas
+    const somLigado = !window.ImpostorSons || window.ImpostorSons.ligado();
+    return `<p class="rodape"><button data-acao="ajuda">Como jogar</button> · <button data-acao="som" aria-pressed="${somLigado}">${somLigado ? "🔊 Som ligado" : "🔇 Som desligado"}</button><span class="so-instalavel"> · <button data-instalar="abrir">📲 Instalar no celular</button></span> · ${TOTAL_PALAVRAS} palavras em ${BANCO.length} temas
       ${sair ? " · " + sair : ""}</p>`;
   }
 
@@ -1515,7 +1529,7 @@
   });
 
   // Ações que um convidado (online) pode fazer no próprio aparelho
-  const ACOES_CONVIDADO = new Set(["o-ver", "o-pronto", "o-falei", "o-sel", "o-votar", "o-pular-chute", "ajuda", "fechar-modal", "confirmar-ok",
+  const ACOES_CONVIDADO = new Set(["o-ver", "o-pronto", "o-falei", "som", "o-sel", "o-votar", "o-pular-chute", "ajuda", "fechar-modal", "confirmar-ok",
     "compartilhar", "copiar", "sair-online", "tela-criar", "tela-entrar", "voltar"]);
 
   document.addEventListener("click", e => {
@@ -1558,7 +1572,11 @@
         return;
 
       // --- ações do jogador no próprio celular (online) ---
-      case "o-ver": ui.revelado = !ui.revelado; vibrar(30); render(); return;
+      case "o-ver":
+        ui.revelado = !ui.revelado; vibrar(30);
+        if (ui.revelado && estado.r && estado.r.minha) som(estado.r.minha.impostor ? "impostor" : "revelar");
+        render(); return;
+      case "som": window.ImpostorSons && window.ImpostorSons.alternar(); render(); return;
       case "o-pronto": ui.revelado = false; acaoJogador({ t: "pronto" }); render(); return;
       case "o-sel": {
         const id = el.dataset.id;
@@ -1568,7 +1586,7 @@
       }
       case "o-votar":
         if (ui.selecao.length !== k) return;
-        acaoJogador({ t: "voto", lista: ui.selecao.slice() }); ui.selecao = []; vibrar(60);
+        acaoJogador({ t: "voto", lista: ui.selecao.slice() }); ui.selecao = []; vibrar(60); som("clique");
         if (!net.anfitriao) { // mostra "voto enviado" na hora
           estado.r.jaVotaram = (estado.r.jaVotaram || []).concat(net.meuId); render();
         }
@@ -1615,7 +1633,7 @@
         break;
 
       // --- modo local: passar o celular ---
-      case "revelar": r.revelado = true; vibrar(40); break;
+      case "revelar": r.revelado = true; vibrar(40); som(r.impostores.includes(r.ordem[r.idxRevelar]) ? "impostor" : "revelar"); break;
       case "esconder":
         r.revelado = false;
         if (r.idxRevelar < r.ordem.length - 1) r.idxRevelar++;
@@ -1629,6 +1647,7 @@
         break;
       }
       case "confirmar-voto":
+        som("clique");
         r.votos[r.participantes[r.idxVoto]] = r.selecao.slice();
         r.selecao = []; r.votando = false;
         if (r.idxVoto < r.participantes.length - 1) r.idxVoto++;

@@ -108,4 +108,27 @@ test("modo local", { skip: !A.playwright && "Playwright não instalado" }, async
     assert.strictEqual(vistos.size, 4, "os 4 (incluindo quem chegou depois) foram impostor");
     assert.deepStrictEqual(p.erros, []);
   });
+  await t.test("sons acompanham a rodada e o botão de som silencia", async () => {
+    const p = await A.novaPagina(nav.browser, nav.url);
+    await p.evaluate(() => { window.__sons = []; window.ImpostorSons.tocar = n => window.__sons.push(n); });
+    await A.adicionarJogadores(p, NOMES.slice(0, 3));
+    await p.click('[data-acao="comecar"]');
+    const { impostores } = await A.revelarTodos(p);
+    await A.falarTodos(p);
+    await p.click('[data-acao="ir-votacao"]');
+    await A.votarTodos(p, ops => (ops.includes(impostores[0]) ? impostores[0] : ops[0]));
+    const sons = await p.evaluate(() => window.__sons);
+    assert.strictEqual(sons.filter(x => x === "impostor").length, 1, "um som de impostor ao revelar");
+    assert.strictEqual(sons.filter(x => x === "revelar").length, 2, "dois sons de carta normal");
+    assert.strictEqual(sons.filter(x => x === "vez").length, 3, "um som por vez de falar");
+    assert.ok(sons.includes("descoberto"), "som de impostor descoberto");
+    // desliga o som: o jogo deixa de chamar o sintetizador
+    await p.click('[data-acao="placar"]');
+    await p.click('[data-acao="som"]');
+    assert.match(await p.textContent('[data-acao="som"]'), /desligado/);
+    assert.strictEqual(await p.evaluate(() => window.ImpostorSons.ligado()), false);
+    await p.reload();
+    assert.match(await p.textContent('[data-acao="som"]'), /desligado/, "preferência de som fica salva");
+    assert.deepStrictEqual(p.erros, []);
+  });
 });
