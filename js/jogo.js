@@ -28,13 +28,8 @@
   };
 
   // ---------- Banco de palavras ----------
-  const BANCO = window.CATEGORIAS.map(c => ({
-    id: c.id, nome: c.nome, icone: c.icone,
-    palavras: c.palavras.map(linha => {
-      const i = linha.indexOf(":");
-      return { palavra: linha.slice(0, i).trim(), dicas: linha.slice(i + 1).split(",").map(s => s.trim()).filter(Boolean) };
-    })
-  }));
+  const N = window.ImpostorNucleo;
+  const BANCO = N.lerBanco(window.CATEGORIAS);
   const TOTAL_PALAVRAS = BANCO.reduce((s, c) => s + c.palavras.length, 0);
   const categoriaPorId = id => BANCO.find(c => c.id === id);
 
@@ -118,12 +113,9 @@
   // ---------- Utilidades ----------
   const $ = sel => document.querySelector(sel);
   const app = $("#app");
-  const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const embaralhar = arr => { const a = arr.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
-  const sorteio = arr => arr[Math.floor(Math.random() * arr.length)];
+  const { esc, embaralhar, sorteio, maxImpostores, acertouPalavra } = N;
   const jog = id => estado.jogadores.find(j => j.id === id);
   const nomeDe = id => (jog(id) ? jog(id).nome : "?");
-  const maxImpostores = n => Math.max(1, Math.floor((n - 1) / 2));
   const vibrar = ms => { try { navigator.vibrate && navigator.vibrate(ms); } catch (e) { /* ignora */ } };
   const nImp = r => r.nImp || (r.impostores ? r.impostores.length : 1);
   const online = () => net.ativo;
@@ -179,21 +171,11 @@
   // A fila garante que o impostor muda a cada rodada: todo mundo é impostor
   // uma vez antes de alguém repetir. Quem está desconectado guarda o lugar na fila.
   function sortearImpostores(k, ativos, anteriores) {
-    estado.fila = estado.fila.filter(id => jog(id));
-    const escolhidos = [];
-    for (let tentativa = 0; escolhidos.length < k && tentativa < 5; tentativa++) {
-      for (let i = 0; i < estado.fila.length && escolhidos.length < k;) {
-        const id = estado.fila[i];
-        if (ativos.includes(id) && !escolhidos.includes(id)) { escolhidos.push(id); estado.fila.splice(i, 1); } else i++;
-      }
-      if (escolhidos.length < k) {
-        const nova = embaralhar(estado.jogadores.map(j => j.id).filter(id => !estado.fila.includes(id) && !escolhidos.includes(id)));
-        // quem acabou de ser impostor vai para o fim da nova fila
-        estado.fila = estado.fila.concat(nova.filter(id => !anteriores.includes(id)), nova.filter(id => anteriores.includes(id)));
-      }
-    }
-    return escolhidos;
+    const res = N.proximosImpostores({ fila: estado.fila, todos: estado.jogadores.map(j => j.id), ativos, anteriores, k });
+    estado.fila = res.fila;
+    return res.escolhidos;
   }
+
 
   function sortearPalavra() {
     const cats = categoriasAtivas();
@@ -219,8 +201,7 @@
     const { c, p } = sortearPalavra();
     // Quem começa é sorteado; depois segue em roda, na ordem de entrada, até completar todo mundo.
     // Ex.: entraram Ana, Bruno, Carla, Davi e sorteou Carla → Carla, Davi, Ana, Bruno.
-    const inicio = Math.floor(Math.random() * ativos.length);
-    const ordem = ativos.slice(inicio).concat(ativos.slice(0, inicio));
+    const ordem = N.ordemEmRoda(ativos, Math.floor(Math.random() * ativos.length));
     // Dicas dinâmicas: cada impostor recebe dicas sorteadas na hora
     const dicasPorImpostor = {};
     impostores.forEach(id => { dicasPorImpostor[id] = embaralhar(p.dicas).slice(0, estado.config.dicas); });
@@ -274,17 +255,10 @@
     const cont = {};
     r.participantes.forEach(id => { cont[id] = 0; });
     if (estado.config.votacao === "secreta") {
-      Object.values(r.votos).forEach(lista => lista.forEach(id => { cont[id] = (cont[id] || 0) + 1; }));
-      const ordenados = r.participantes.slice().sort((a, b) => cont[b] - cont[a]).filter(id => cont[id] > 0);
-      let acusados = ordenados.slice(0, k);
-      r.empate = false;
-      if (ordenados.length > k && cont[ordenados[k]] === cont[ordenados[k - 1]]) {
-        // empate na fronteira: ninguém empatado é eliminado
-        const limite = cont[ordenados[k - 1]];
-        acusados = acusados.filter(id => cont[id] > limite);
-        r.empate = true;
-      }
-      r.acusados = acusados;
+      const res = N.apurar(r.participantes, r.votos, k);
+      Object.assign(cont, res.contagem);
+      r.acusados = res.acusados;
+      r.empate = res.empate;
     } else {
       r.acusados = r.selecao.slice();
     }
@@ -297,22 +271,6 @@
     estado.fase = "resultado";
   }
 
-  // Confere a palavra que o impostor escreveu: ignora maiúsculas, acentos, espaços e hífens,
-  // aceita plural e perdoa 1 letra errada em palavras com 5 letras ou mais.
-  const normalizar = t => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
-  function distancia(a, b) {
-    const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
-    for (let j = 1; j <= b.length; j++) d[0][j] = j;
-    for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
-      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-    return d[a.length][b.length];
-  }
-  function acertouPalavra(chute, palavra) {
-    const a = normalizar(chute), b = normalizar(palavra);
-    if (!a) return false;
-    if (a === b || a === b + "s" || a + "s" === b) return true;
-    return b.length >= 5 && distancia(a, b) <= 1;
-  }
   const chutadores = r => r.chutadores || [];
   // Bônus pendente: algum impostor que escapou ainda não escreveu (a palavra fica escondida)
   const redencaoPendente = r => chutadores(r).length > 0 && chutadores(r).some(id => r.chutes[id] === undefined) && ["resultado", "chute"].includes(estado.fase);

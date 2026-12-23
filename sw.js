@@ -1,8 +1,8 @@
 /* Service worker: deixa o jogo instalável e abrindo mesmo sem internet (modo de um celular só).
    Estratégia: tenta a rede primeiro (para sempre pegar a versão nova) e cai no cache se estiver offline. */
-const CACHE = "impostor-v1";
+const CACHE = "impostor-v2";
 const ARQUIVOS = [
-  "./", "./index.html", "./css/estilo.css", "./js/palavras.js", "./js/jogo.js", "./js/instalar.js",
+  "./", "./index.html", "./css/estilo.css", "./js/palavras.js", "./js/nucleo.js", "./js/jogo.js", "./js/instalar.js",
   "./manifest.webmanifest", "./icones/icone-192.png", "./icones/icone-512.png", "./icones/apple-touch-icon.png", "./icones/icone.svg"
 ];
 const PEERJS = "https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js";
