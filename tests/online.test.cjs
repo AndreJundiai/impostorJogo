@@ -21,7 +21,7 @@ test("modo online", { skip: (!A.playwright && "Playwright não instalado") || (!
   async function jogador(url) {
     const ctx = await nav.browser.newContext({ viewport: { width: 400, height: 860 }, permissions: ["camera", "microphone"] });
     await ctx.route("https://unpkg.com/**", r => r.fulfill({ body: lib, contentType: "application/javascript" }));
-    await ctx.addInitScript(porta => { window.PEER_SERVIDOR = { host: "127.0.0.1", port: porta, path: "/", secure: false }; }, portaPeer);
+    await ctx.addInitScript(porta => { window.PEER_SERVIDOR = { host: "127.0.0.1", port: porta, path: "/", secure: false }; window.IMPOSTOR_TESTE = true; }, portaPeer);
     const p = await ctx.newPage();
     p.erros = []; p.on("pageerror", e => p.erros.push(e.message));
     p.recebido = [];
@@ -63,6 +63,15 @@ test("modo online", { skip: (!A.playwright && "Playwright não instalado") || (!
       await p.click('[data-acao="o-pronto"]');
     }
     assert.ok(imp && palavra);
+    // segurança: nenhum celular de convidado recebe a palavra, a lista de impostores ou pistas de quem é
+    for (const p of todos.slice(1)) {
+      const est = await p.evaluate(() => window.__impostor.estado());
+      const texto = JSON.stringify(est);
+      assert.ok(!est.r.minha.impostor ? true : !texto.includes(palavra), `${p.nome}: impostor recebeu a palavra`);
+      assert.deepStrictEqual(est.r.impostores, [], `${p.nome}: recebeu a lista de impostores`);
+      assert.deepStrictEqual(est.fila, [], `${p.nome}: recebeu a fila de impostores`);
+      assert.ok(est.jogadores.every(j => j.vezesImpostor === 0), `${p.nome}: vezesImpostor entrega o impostor`);
+    }
     // segurança: o impostor não recebe a palavra nem pelo estado da rede
     const estadoImp = await imp.evaluate(() => document.body.innerText);
     assert.ok(!estadoImp.includes(palavra));

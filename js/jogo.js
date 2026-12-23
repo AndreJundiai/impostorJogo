@@ -543,7 +543,11 @@
       v.r.jaVotaram = Object.keys(r.votos);
       v.r.dicasPorImpostor = {};
       if (escondePalavra) { v.r.palavra = null; v.r.categoria = null; v.r.dicas = []; v.r.acertou = {}; }
-      if (!aberto) { v.r.impostores = []; v.r.votos = {}; }
+      if (!aberto) {
+        v.r.impostores = []; v.r.votos = {}; v.r.chutadores = []; v.r.pegos = []; v.r.acusados = []; v.r.contagem = {};
+        // "vezesImpostor" já foi somado para quem é impostor nesta rodada: desconta, senão entregaria o impostor
+        v.jogadores.forEach(j => { if (r.impostores.includes(j.id)) j.vezesImpostor = Math.max(0, j.vezesImpostor - 1); });
+      }
     }
     return v;
   }
@@ -1554,6 +1558,7 @@
           }
         }
         removerJogador(id);
+        verificarAvanco(); // se a rodada esperava por quem saiu, segue em frente
         break;
       }
       case "imp-": c.impostores = Math.max(1, c.impostores - 1); break;
@@ -1657,6 +1662,9 @@
       if (t - inicio < 5000) requestAnimationFrame(quadro); else ctx.clearRect(0, 0, W, H);
     })(inicio);
   }
+
+  // Gancho para testes automatizados (desligado no uso normal)
+  if (window.IMPOSTOR_TESTE === true) window.__impostor = { estado: () => estado, vistaPara: id => vistaPara(id) };
 
   // ---------- Início ----------
   // Link de convite: ?sala=ABCD abre direto a tela de entrar
