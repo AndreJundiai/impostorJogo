@@ -547,12 +547,21 @@
   function aoConectarJogador(conn) {
     conn.on("data", m => aoReceberDoJogador(conn, m));
     // só marca como desconectado se esta ainda for a conexão atual do jogador (ele pode já ter voltado)
-    const saiu = () => { if (net.conns.get(conn.peer) === conn) jogadorDesconectou(conn.peer); };
+    const saiu = () => {
+      if (net.conns.get(conn.peer) !== conn) return;
+      ui.remoto = true;
+      try { jogadorDesconectou(conn.peer); } finally { ui.remoto = false; }
+    };
     conn.on("close", saiu);
     conn.on("error", saiu);
   }
 
   function aoReceberDoJogador(conn, m) {
+    ui.remoto = true;
+    try { tratarMsgDoJogador(conn, m); } finally { ui.remoto = false; }
+  }
+
+  function tratarMsgDoJogador(conn, m) {
     if (!m || typeof m !== "object") return;
     if (m.t === "ola") {
       const nome = String(m.nome || "").trim().replace(/\s+/g, " ").slice(0, 20);
@@ -663,7 +672,8 @@
       estado = m.v;
       estado.timer.fim = Date.now() + (estado.timer.restante || 0) * 1000;
       if (!antes || antes.fase !== estado.fase || antes.rodada !== estado.rodada) { ui.revelado = false; ui.selecao = []; }
-      render();
+      ui.remoto = true;
+      try { render(); } finally { ui.remoto = false; }
       atualizarChamadas();
     }
   }
@@ -722,8 +732,17 @@
   }
 
   async function pedirTelaLigada() {
-    try { if (navigator.wakeLock) net.wakeLock = await navigator.wakeLock.request("screen"); } catch (e) { /* ignora */ }
+    try {
+      if (navigator.wakeLock && (!net.wakeLock || net.wakeLock.released)) net.wakeLock = await navigator.wakeLock.request("screen");
+    } catch (e) { /* ignora */ }
   }
+  // Durante a partida (também com um celular só) a tela não apaga; o navegador solta a trava ao minimizar, então pede de novo
+  function manterTelaLigada() {
+    const jogando = net.ativo || (estado.fase !== "lobby" && estado.fase !== "final");
+    if (jogando && document.visibilityState === "visible") pedirTelaLigada();
+    else if (!jogando && net.wakeLock && !net.ativo) { try { net.wakeLock.release(); } catch (e) { /* ignora */ } net.wakeLock = null; }
+  }
+  document.addEventListener("visibilitychange", manterTelaLigada);
 
   // ---------- Câmera, microfone e chamadas ----------
   async function obterMidia() {
@@ -909,7 +928,24 @@
     } else {
       html = telaDoJogo();
     }
-    app.innerHTML = html;
+    const remoto = ui.remoto; // redesenho causado por mensagem da rede, não por toque neste aparelho
+    if (!remoto) { app.innerHTML = html; ui.ultimoHTML = html; }
+    else if (html !== ui.ultimoHTML) { // atualização da sala que não muda esta tela é ignorada (não atrapalha quem está digitando)
+      // guarda o que está sendo digitado e onde está o cursor, para não perder quando chega atualização da sala
+      const ativo = document.activeElement;
+      const focoId = ativo && app.contains(ativo) && ativo.id ? ativo.id : null;
+      const valores = {};
+      app.querySelectorAll("input[id]:not([type=checkbox]):not([type=number]), textarea[id]").forEach(el => { if (el.value) valores[el.id] = el.value; });
+      let selIni = null, selFim = null;
+      try { if (focoId) { selIni = ativo.selectionStart; selFim = ativo.selectionEnd; } } catch (e) { /* ignora */ }
+      app.innerHTML = html;
+      ui.ultimoHTML = html;
+      Object.keys(valores).forEach(id => { const el = document.getElementById(id); if (el && !el.value) el.value = valores[id]; });
+      if (focoId) {
+        const el = document.getElementById(focoId);
+        if (el) { el.focus({ preventScroll: true }); try { if (selIni !== null) el.setSelectionRange(selIni, selFim); } catch (e) { /* ignora */ } }
+      }
+    }
     destacarQuemFala();
     const r = estado.r;
     const chave = [ui.tela, estado.fase, estado.rodada, r && r.idxRevelar, r && r.idxVoto, r && r.idxChute].join("|");
@@ -920,6 +956,7 @@
       anunciar();
     } else if (estado.fase === "discussao") anunciar();
     sonsDaTela();
+    manterTelaLigada();
     const foco = $("[data-foco]");
     if (foco && !foco.value) foco.focus();
   }

@@ -94,6 +94,15 @@ test("modo online", { skip: (!A.playwright && "Playwright não instalado") || (!
     assert.ok(!(await imp.textContent("#app")).includes(palavra), "palavra escondida no resultado");
     await host.click('[data-acao="ir-chute"]');
     await imp.waitForSelector("#fChute");
+    // enquanto o impostor digita, chega uma atualização da sala (outro jogador cai e volta): o texto não pode sumir
+    await imp.click("#fChute");
+    await imp.keyboard.type("meio digit");
+    const quemCai = todos.slice(1).find(p => p !== imp);
+    await quemCai.evaluate(() => window.__impostor.derrubarConexao());
+    await quemCai.waitForSelector("#avisoRede", { state: "detached", timeout: 30000 });
+    await imp.waitForTimeout(300);
+    assert.strictEqual(await imp.inputValue("#fChute"), "meio digit", "texto digitado foi preservado");
+    assert.strictEqual(await imp.evaluate(() => document.activeElement && document.activeElement.id), "fChute", "cursor continua no campo");
     await imp.fill("#fChute", palavra.toLowerCase());
     await imp.click("#app button[type=submit]");
     await todos.find(p => p !== imp).waitForSelector("text=acertou");

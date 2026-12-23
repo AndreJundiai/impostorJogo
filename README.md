@@ -52,3 +52,34 @@ Também tem o link **📲 Instalar no celular** no rodapé. Depois de instalado,
 - Precisa de HTTPS (o GitHub Pages já é).
 
 O jogo é HTML, CSS e JavaScript puro: não precisa de build nem de servidor. O progresso fica salvo no navegador, então recarregar a página não perde a partida.
+
+## Estrutura do código
+
+| Arquivo | O que faz |
+|---|---|
+| `js/nucleo.js` | Regras puras (rodízio de impostores, ordem em roda, apuração de votos, conferência da palavra) — testáveis sem navegador |
+| `js/jogo.js` | Telas, fluxo da partida, modo online (PeerJS/WebRTC) e recuperação de erros |
+| `js/palavras.js` | Banco de palavras: `"Palavra: dica, dica, dica"` por tema |
+| `js/sons.js` | Efeitos sonoros sintetizados (Web Audio), com botão para desligar |
+| `js/instalar.js`, `sw.js`, `manifest.webmanifest` | Instalação no celular e funcionamento offline |
+
+## Testes automatizados
+
+Requer Node 20+ e Playwright (com Chromium). Tudo gratuito e open source.
+
+```bash
+npm install
+npx playwright install chromium   # só na primeira vez
+npm test
+```
+
+| Suíte | O que verifica |
+|---|---|
+| `tests/nucleo.test.cjs` | Rodízio justo (ninguém repete antes de todos), ordem em roda, votação e empate, palavra com/sem acento e erro de digitação |
+| `tests/dados.test.cjs` | Banco de palavras: formato, sem palavras repetidas, nenhuma dica que entrega a palavra |
+| `tests/local.test.cjs` | Partida completa num celular só: 5 rodadas, ordem de fala, bônus do impostor, recarregar a página, quem entra no meio, sons, histórico |
+| `tests/online.test.cjs` | 4 navegadores com vídeo falso e servidor PeerJS local: vídeo em malha, rodada completa, segredo não vaza para convidados, reconexão automática, encerrar sala |
+| `tests/estabilidade.test.cjs` | Estado salvo corrompido ou antigo não trava o jogo; tela de recuperação |
+| `tests/acessibilidade.test.cjs` | Auditoria axe-core sem violações moderadas, sérias ou críticas |
+
+Os testes também rodam no GitHub Actions a cada envio (`.github/workflows/testes.yml`).
