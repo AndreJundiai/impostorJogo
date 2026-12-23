@@ -129,7 +129,7 @@
     if (!j) return "";
     const ini = j.nome.trim().charAt(0).toUpperCase() || "?";
     const off = net.ativo && j.online === false;
-    return `<span class="avatar${grande ? " g" : ""}${off ? " off" : ""}" style="background:${j.cor}" title="${off ? "desconectado" : ""}">${esc(ini)}</span>`;
+    return `<span class="avatar${grande ? " g" : ""}${off ? " off" : ""}" style="background:${esc(j.cor)}" aria-hidden="true">${esc(ini)}</span>`;
   }
 
   function categoriasAtivas() {
@@ -835,10 +835,24 @@
     destacarQuemFala();
     const r = estado.r;
     const chave = [ui.tela, estado.fase, estado.rodada, r && r.idxRevelar, r && r.idxVoto, r && r.idxChute].join("|");
-    if (chave !== ui.chaveTela) { ui.chaveTela = chave; window.scrollTo({ top: 0 }); if (estado.fase === "final") confete(); }
+    if (chave !== ui.chaveTela) {
+      ui.chaveTela = chave;
+      window.scrollTo({ top: 0 });
+      if (estado.fase === "final" && !matchMedia("(prefers-reduced-motion: reduce)").matches) confete();
+      anunciar();
+    } else if (estado.fase === "discussao") anunciar();
     sonsDaTela();
     const foco = $("[data-foco]");
     if (foco && !foco.value) foco.focus();
+  }
+
+  // Lê em voz alta (leitor de tela) o essencial da tela nova, sem reler a página inteira
+  let ultimoAnuncio = "";
+  function anunciar() {
+    const alvo = app.querySelector(".nome-grande, .resultado-titulo, .campeao, h2, .titulo");
+    const txt = alvo ? alvo.textContent.replace(/\s+/g, " ").trim() : "";
+    const el = $("#anuncio");
+    if (el && txt && txt !== ultimoAnuncio) { ultimoAnuncio = txt; el.textContent = txt; }
   }
 
   function telaDoJogo() {
@@ -855,7 +869,7 @@
 
   function barraRodada() {
     const t = estado.config.rodadas;
-    return `<div class="barra-rodada"><span>Rodada ${estado.rodada} de ${t}</span><span>${online() ? `Sala ${esc(net.codigo)} · ` : ""}${estado.jogadores.length} jogadores</span></div>
+    return `<h1 class="sr-only">Impostor — rodada ${estado.rodada} de ${t}</h1><div class="barra-rodada"><span>Rodada ${estado.rodada} de ${t}</span><span>${online() ? `Sala ${esc(net.codigo)} · ` : ""}${estado.jogadores.length} jogadores</span></div>
       <div class="progresso"><div style="width:${Math.min(100, (estado.rodada / t) * 100)}%"></div></div>`;
   }
 
@@ -871,7 +885,7 @@
 
   function formEntrada() {
     return `<form class="linha" data-form="entrar-local" autocomplete="off">
-        <input class="cresce" type="text" id="novoNome" maxlength="20" placeholder="Nome de quem está entrando..." enterkeyhint="done">
+        <input class="cresce" type="text" id="novoNome" maxlength="20" placeholder="Nome de quem está entrando..." enterkeyhint="done" aria-label="Nome do jogador">
         <button class="btn primario" type="submit">Entrar</button>
       </form><div id="erroNome" class="ajuda erro"></div>`;
   }
@@ -880,7 +894,7 @@
     const c = estado.config;
     const n = ativosIds().length;
     const maxImp = maxImpostores(n);
-    const cats = BANCO.map(cat => `<button class="chip ${c.categorias.includes(cat.id) ? "ativo" : ""}" data-acao="cat" data-id="${cat.id}">${cat.icone} ${esc(cat.nome)}</button>`).join("");
+    const cats = BANCO.map(cat => `<button class="chip ${c.categorias.includes(cat.id) ? "ativo" : ""}" aria-pressed="${c.categorias.includes(cat.id)}" data-acao="cat" data-id="${cat.id}">${cat.icone} ${esc(cat.nome)}</button>`).join("");
     const qtdPalavras = categoriasAtivas().reduce((s, x) => s + x.palavras.length, 0);
     return `
       <section class="cartao config">
@@ -907,7 +921,7 @@
         <div class="campo">
           <span class="rotulo">💡 Dicas para o impostor</span>
           <div class="segmentado">
-            ${[0, 1, 2, 3].map(v => `<button class="${c.dicas === v ? "ativo" : ""}" data-acao="dicas" data-v="${v}">${v === 0 ? "Nenhuma" : v === 1 ? "1 dica" : v + " dicas"}</button>`).join("")}
+            ${[0, 1, 2, 3].map(v => `<button class="${c.dicas === v ? "ativo" : ""}" aria-pressed="${c.dicas === v}" data-acao="dicas" data-v="${v}">${v === 0 ? "Nenhuma" : v === 1 ? "1 dica" : v + " dicas"}</button>`).join("")}
           </div>
           <p class="ajuda">As dicas são sorteadas na hora, diferentes a cada rodada.</p>
         </div>
@@ -918,20 +932,20 @@
         <div class="campo">
           <span class="rotulo">⏱️ Tempo de discussão</span>
           <div class="segmentado">
-            ${[0, 1, 2, 3, 5].map(v => `<button class="${c.tempo === v ? "ativo" : ""}" data-acao="tempo" data-v="${v}">${v === 0 ? "Livre" : v + " min"}</button>`).join("")}
+            ${[0, 1, 2, 3, 5].map(v => `<button class="${c.tempo === v ? "ativo" : ""}" aria-pressed="${c.tempo === v}" data-acao="tempo" data-v="${v}">${v === 0 ? "Livre" : v + " min"}</button>`).join("")}
           </div>
         </div>
         ${online() ? "" : `<div class="campo">
           <span class="rotulo">🗳️ Votação</span>
           <div class="segmentado">
-            <button class="${c.votacao === "secreta" ? "ativo" : ""}" data-acao="votacao" data-v="secreta">Secreta (no celular)</button>
-            <button class="${c.votacao === "grupo" ? "ativo" : ""}" data-acao="votacao" data-v="grupo">Em grupo (mãos)</button>
+            <button class="${c.votacao === "secreta" ? "ativo" : ""}" aria-pressed="${c.votacao === "secreta"}" data-acao="votacao" data-v="secreta">Secreta (no celular)</button>
+            <button class="${c.votacao === "grupo" ? "ativo" : ""}" aria-pressed="${c.votacao === "grupo"}" data-acao="votacao" data-v="grupo">Em grupo (mãos)</button>
           </div>
         </div>`}
         <div class="campo">
           <span class="rotulo">🗂️ Temas <small class="ajuda">(${c.categorias.length ? c.categorias.length + " escolhidos" : "todos"} · ${qtdPalavras} palavras)</small></span>
           <div class="opcoes">
-            <button class="chip ${c.categorias.length ? "" : "ativo"}" data-acao="cat-todas">🌈 Tudo misturado</button>
+            <button class="chip ${c.categorias.length ? "" : "ativo"}" aria-pressed="${!c.categorias.length}" data-acao="cat-todas">🌈 Tudo misturado</button>
             ${cats}
           </div>
         </div>
@@ -1227,7 +1241,7 @@
           <h2 style="justify-content:center">🗳️ Votação em grupo</h2>
           <p>Contem as mãos levantadas e toquem em quem ${k > 1 ? `os ${k} mais votados` : "foi o mais votado"}. Sem consenso? Não marque ninguém.</p>
           <div class="grade-votos">${r.participantes.map(id => `
-            <button class="voto ${r.selecao.includes(id) ? "ativo" : ""}" data-acao="sel" data-id="${id}">${avatar(id)}<span class="nome">${esc(nomeDe(id))}</span></button>`).join("")}</div>
+            <button class="voto ${r.selecao.includes(id) ? "ativo" : ""}" aria-pressed="${r.selecao.includes(id)}" data-acao="sel" data-id="${id}">${avatar(id)}<span class="nome">${esc(nomeDe(id))}</span></button>`).join("")}</div>
           <div class="acoes"><button class="btn primario grande" data-acao="apurar">🔎 Revelar (${r.selecao.length}/${k})</button></div>
         </section>${rodape()}`;
     }
@@ -1248,7 +1262,7 @@
         <h2 style="justify-content:center">${avatar(eleitor)} ${esc(nomeDe(eleitor))}, quem é o impostor?</h2>
         <p class="subtitulo">Escolha ${k > 1 ? `${k} suspeitos` : "1 suspeito"}.</p>
         <div class="grade-votos">${r.participantes.filter(id => id !== eleitor).map(id => `
-          <button class="voto ${r.selecao.includes(id) ? "ativo" : ""}" data-acao="sel" data-id="${id}">${avatar(id)}<span class="nome">${esc(nomeDe(id))}</span></button>`).join("")}</div>
+          <button class="voto ${r.selecao.includes(id) ? "ativo" : ""}" aria-pressed="${r.selecao.includes(id)}" data-acao="sel" data-id="${id}">${avatar(id)}<span class="nome">${esc(nomeDe(id))}</span></button>`).join("")}</div>
         <div class="acoes"><button class="btn primario grande" data-acao="confirmar-voto" ${r.selecao.length !== k ? "disabled" : ""}>✅ Confirmar voto</button></div>
       </section>`;
   }
@@ -1270,7 +1284,7 @@
         <h2 style="justify-content:center">🕵️ Quem é o impostor?</h2>
         <p class="subtitulo">Escolha ${k > 1 ? `${k} suspeitos` : "1 suspeito"}. Seu voto é secreto.</p>
         <div class="grade-votos">${r.participantes.filter(id => id !== net.meuId).map(id => `
-          <button class="voto ${ui.selecao.includes(id) ? "ativo" : ""}" data-acao="o-sel" data-id="${id}">${avatar(id)}<span class="nome">${esc(nomeDe(id))}</span></button>`).join("")}</div>
+          <button class="voto ${ui.selecao.includes(id) ? "ativo" : ""}" aria-pressed="${ui.selecao.includes(id)}" data-acao="o-sel" data-id="${id}">${avatar(id)}<span class="nome">${esc(nomeDe(id))}</span></button>`).join("")}</div>
         <div class="acoes"><button class="btn primario grande" data-acao="o-votar" ${ui.selecao.length !== k ? "disabled" : ""}>✅ Confirmar voto</button></div>
       </section>${status}${rodape()}`;
   }
@@ -1337,7 +1351,7 @@
         <h2 style="justify-content:center">✍️ ${esc(nomeDe(id))}, qual é a palavra secreta?</h2>
         <p class="subtitulo">Você escapou! 😈 Escreva a palavra: acertando, ganha <b>+${PTS.chuteCerto} de bônus</b>. Não precisa de acento nem maiúscula.</p>
         <form data-form="${form}" autocomplete="off" class="config" style="margin-top:12px">
-          <input type="text" id="fChute" maxlength="40" placeholder="Digite a palavra..." data-foco autocapitalize="off" autocorrect="off" spellcheck="false">
+          <input type="text" id="fChute" maxlength="40" aria-label="Palavra secreta" placeholder="Digite a palavra..." data-foco autocapitalize="off" autocorrect="off" spellcheck="false">
           <button class="btn primario grande" type="submit">🎯 Confirmar palavra</button>
         </form>
         <div class="acoes"><button class="btn fantasma" data-acao="${acaoPular}">🤐 Não sei — prefiro não arriscar</button></div>
@@ -1436,8 +1450,9 @@
 
   function abrirAjuda() {
     const m = $("#modal");
+    m.setAttribute("aria-labelledby", "modalTitulo");
     m.innerHTML = `<div class="caixa">
-      <h2>🕵️ Como jogar</h2>
+      <h2 id="modalTitulo">🕵️ Como jogar</h2>
       <ol>
         <li><b>Online com vídeo:</b> alguém cria a sala e manda o código ou o link. Cada um entra pelo seu celular, já com câmera e microfone ligados.</li>
         <li><b>Num celular só:</b> cada pessoa digita o nome e vocês passam o celular. Dá para entrar mais gente entre as rodadas.</li>
@@ -1467,7 +1482,8 @@
   let confirmarCallback = null;
   function confirmar(texto, ok) {
     const m = $("#modal");
-    m.innerHTML = `<div class="caixa centro"><h2>${texto}</h2>
+    m.setAttribute("aria-labelledby", "modalTitulo");
+    m.innerHTML = `<div class="caixa centro"><h2 id="modalTitulo">${texto}</h2>
       <div class="acoes duas"><button class="btn fantasma" data-acao="fechar-modal">Cancelar</button><button class="btn primario" data-acao="confirmar-ok">Sim</button></div></div>`;
     m.classList.remove("escondido");
     confirmarCallback = ok;

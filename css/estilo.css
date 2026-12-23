@@ -323,3 +323,16 @@ input[type=text]:focus { border-color: var(--primaria); }
 body.pode-instalar .so-instalavel { display: inline; }
 @media (display-mode: standalone) { body.pode-instalar .so-instalavel { display: none; } }
 a.btn { text-decoration: none; }
+
+/* ===== Acessibilidade ===== */
+.sr-only { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+:focus-visible { outline: 3px solid var(--amarelo); outline-offset: 3px; }
+.btn:focus-visible, .chip:focus-visible, .voto:focus-visible, .segmentado button:focus-visible { outline: 3px solid var(--amarelo); outline-offset: 2px; }
+input[type=text]:focus-visible { outline: none; }
+.chip { min-height: 44px; }
+.btn.icone { min-width: 44px; min-height: 44px; }
+.segmentado button { min-height: 44px; }
+.rodape button { padding: 10px 4px; min-height: 44px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; scroll-behavior: auto !important; }
+}

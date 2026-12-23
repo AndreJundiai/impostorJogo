@@ -11,6 +11,7 @@
     "start": "node tests/servidor.cjs"
   },
   "devDependencies": {
+    "axe-core": "^4.14.1",
     "peer": "^1.0.2",
     "peerjs": "1.5.4"
   }

@@ -21,13 +21,14 @@
   <section id="palco" class="palco escondido" aria-label="Vídeo dos jogadores">
     <div id="palcoVideos" class="palco-videos"></div>
     <div class="palco-ctrl">
-      <button id="btMic" class="btn icone" title="Microfone">🎤</button>
-      <button id="btCam" class="btn icone" title="Câmera">📷</button>
-      <button id="btTam" class="btn icone" title="Aumentar/diminuir vídeos">⤢</button>
+      <button id="btMic" class="btn icone" title="Microfone" aria-label="Microfone">🎤</button>
+      <button id="btCam" class="btn icone" title="Câmera" aria-label="Câmera">📷</button>
+      <button id="btTam" class="btn icone" title="Aumentar/diminuir vídeos" aria-label="Aumentar ou diminuir vídeos">⤢</button>
       <button id="btSom" class="btn pequeno primario" hidden>🔊 Ativar som</button>
     </div>
   </section>
-  <main id="app" aria-live="polite"></main>
+  <main id="app"></main>
+  <div id="anuncio" class="sr-only" aria-live="polite" aria-atomic="true"></div>
   <div id="modal" class="modal escondido" role="dialog" aria-modal="true"></div>
   <canvas id="confete" aria-hidden="true"></canvas>
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
