@@ -51,16 +51,50 @@
     };
   }
 
+  const FASES = ["lobby", "revelar", "discussao", "votacao", "resultado", "chute", "placar", "final"];
+  const num = (v, min, max, padrao) => { v = Math.round(+v); return Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : padrao; };
+
+  // Confere e conserta um estado salvo (de versões antigas ou corrompido) para nunca travar a tela.
+  function validarEstado(s) {
+    if (!s || typeof s !== "object" || !Array.isArray(s.jogadores)) return null;
+    const ids = new Set();
+    s.jogadores = s.jogadores
+      .filter(j => j && typeof j.id === "string" && typeof j.nome === "string" && j.nome.trim() && !ids.has(j.id) && ids.add(j.id))
+      .slice(0, 30)
+      .map((j, i) => ({
+        id: j.id, nome: j.nome.trim().slice(0, 20), cor: typeof j.cor === "string" ? j.cor : CORES[i % CORES.length],
+        pontos: num(j.pontos, -999, 9999, 0), vezesImpostor: num(j.vezesImpostor, 0, 999, 0),
+        vitoriasImpostor: num(j.vitoriasImpostor, 0, 999, 0), acertos: num(j.acertos, 0, 999, 0)
+      }));
+    const c = Object.assign(configPadrao(), s.config && typeof s.config === "object" ? s.config : {});
+    c.impostores = num(c.impostores, 1, 14, 1); c.rodadas = num(c.rodadas, 1, 50, 5); c.dicas = num(c.dicas, 0, 3, 1); c.tempo = num(c.tempo, 0, 10, 3);
+    c.categorias = Array.isArray(c.categorias) ? c.categorias.filter(id => categoriaPorId(id)) : [];
+    c.votacao = c.votacao === "grupo" ? "grupo" : "secreta";
+    c.mostrarCategoria = c.mostrarCategoria !== false; c.impostoresSeConhecem = c.impostoresSeConhecem === true;
+    s.config = c;
+    s.fila = Array.isArray(s.fila) ? s.fila.filter(id => ids.has(id)) : [];
+    s.usadas = Array.isArray(s.usadas) ? s.usadas.filter(w => typeof w === "string") : [];
+    s.rodada = num(s.rodada, 0, 999, 0);
+    s.seq = Math.max(num(s.seq, 1, 1e6, 1), ...s.jogadores.map(j => (+String(j.id).replace(/\D/g, "") || 0) + 1));
+    s.timer = s.timer && typeof s.timer === "object" ? s.timer : { rodando: false, restante: 0, fim: 0 };
+    const r = s.r;
+    const rodadaOk = r && typeof r === "object" && typeof r.palavra === "string" && categoriaPorId(r.categoria) &&
+      ["participantes", "ordem", "impostores"].every(k => Array.isArray(r[k])) && r.participantes.length >= 3;
+    if (rodadaOk) {
+      ["prontos", "pegos", "acusados", "chutadores"].forEach(k => { if (!Array.isArray(r[k])) r[k] = []; });
+      ["votos", "chutes", "acertou", "ganhos", "contagem", "dicasPorImpostor"].forEach(k => { if (!r[k] || typeof r[k] !== "object") r[k] = {}; });
+      if (!Array.isArray(r.selecao)) r.selecao = [];
+      r.vez = num(r.vez, 0, r.ordem.length, 0); r.volta = num(r.volta, 1, 99, 1);
+      r.idxRevelar = num(r.idxRevelar, 0, r.ordem.length - 1, 0); r.idxVoto = num(r.idxVoto, 0, r.participantes.length - 1, 0);
+      r.nImp = r.impostores.length || 1;
+    } else s.r = null;
+    const precisaRodada = s.fase !== "lobby" && s.fase !== "final";
+    if (!FASES.includes(s.fase) || (precisaRodada && !s.r) || (s.fase === "final" && !s.jogadores.length)) { s.fase = "lobby"; s.r = null; }
+    return s;
+  }
+
   function carregar() {
-    try {
-      const s = JSON.parse(localStorage.getItem(CHAVE));
-      if (s && Array.isArray(s.jogadores)) {
-        s.config = Object.assign(configPadrao(), s.config);
-        s.timer = s.timer || { rodando: false, restante: 0, fim: 0 };
-        return s;
-      }
-    } catch (e) { /* ignora */ }
-    return null;
+    try { return validarEstado(JSON.parse(localStorage.getItem(CHAVE))); } catch (e) { return null; }
   }
 
   let estado = carregar() || novoEstado();
@@ -795,6 +829,27 @@
   //  TELAS
   // =========================================================
   function render() {
+    try { renderTela(); }
+    catch (err) {
+      console.error("Impostor: erro ao desenhar a tela", err);
+      app.innerHTML = telaErro();
+    }
+  }
+
+  function telaErro() {
+    return `${cabecalho("Ops! Algo deu errado 😵")}
+      <section class="cartao centro">
+        <h2 style="justify-content:center">🛠️ Vamos consertar</h2>
+        <p>O jogo encontrou um problema para mostrar esta tela. Seus jogadores estão guardados.</p>
+        <div class="acoes">
+          <button class="btn primario grande" data-acao="erro-tentar">🔄 Tentar de novo</button>
+          <button class="btn" data-acao="erro-recomecar">🏠 Voltar ao início (mantém os jogadores)</button>
+          <button class="btn fantasma" data-acao="erro-limpar">🧹 Apagar tudo e recomeçar</button>
+        </div>
+      </section>`;
+  }
+
+  function renderTela() {
     let html;
     if (ui.tela && !(net.ativo)) {
       html = { criar: telaCriarSala, entrar: telaEntrarSala, conectando: telaConectando, encerrado: telaEncerrado }[ui.tela]();
@@ -1506,9 +1561,27 @@
     "compartilhar", "copiar", "sair-online", "tela-criar", "tela-entrar", "voltar"]);
 
   document.addEventListener("click", e => {
+    try { aoClicar(e); }
+    catch (err) {
+      console.error("Impostor: erro ao tratar o clique", err);
+      toast("Ops! Algo falhou — tente de novo.");
+      render();
+    }
+  });
+
+  function aoClicar(e) {
     const el = e.target.closest("[data-acao]");
     if (!el || el.disabled) return;
     const a = el.dataset.acao;
+    // Recuperação de erro: funciona em qualquer modo
+    if (a === "erro-tentar") { render(); return; }
+    if (a === "erro-recomecar" || a === "erro-limpar") {
+      if (net.ativo) { sairDoOnline(); return; }
+      const jogadores = a === "erro-recomecar" ? (validarEstado({ jogadores: estado.jogadores }) || { jogadores: [] }).jogadores : [];
+      estado = validarEstado(novoEstado(jogadores, a === "erro-recomecar" ? (validarEstado({ jogadores: [], config: estado.config }) || {}).config : undefined));
+      zerarPlacar();
+      salvar(); render(); return;
+    }
     if (a === "mostrarCategoria" || a === "impostoresSeConhecem") return; // tratado no change
     if (online() && !net.anfitriao && !ACOES_CONVIDADO.has(a)) return;
     const c = estado.config;
@@ -1636,7 +1709,7 @@
     }
     salvar();
     render();
-  });
+  }
 
   $("#modal").addEventListener("click", e => { if (e.target.id === "modal") fecharModal(); });
   window.addEventListener("beforeunload", e => {
@@ -1664,7 +1737,7 @@
   }
 
   // Gancho para testes automatizados (desligado no uso normal)
-  if (window.IMPOSTOR_TESTE === true) window.__impostor = { estado: () => estado, vistaPara: id => vistaPara(id) };
+  if (window.IMPOSTOR_TESTE === true) window.__impostor = { estado: () => estado, vistaPara: id => vistaPara(id), render: () => render() };
 
   // ---------- Início ----------
   // Link de convite: ?sala=ABCD abre direto a tela de entrar
