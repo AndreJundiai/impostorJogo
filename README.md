@@ -25,7 +25,7 @@ Jogo de festa com dois modos:
 | Impostor descoberto | 0 |
 
 ## Conteúdo
-São mais de 500 palavras em 18 temas: Lugares, Alimentos, Animais, Profissões, Objetos, Esportes, Países e Cidades, Transportes, Música, Corpo Humano, Natureza, Festas, Roupas, Bebidas, Tecnologia, Brincadeiras, Folclore e Casa.
+São 560 palavras em 20 temas: Lugares, Alimentos, Animais, Profissões, Objetos, Esportes, Países e Cidades, Transportes, Música, Corpo Humano, Natureza, Festas, Roupas, Bebidas, Tecnologia, Brincadeiras, Folclore, Casa, Escola e Escritório, Hobbies e Lazer.
 Cada palavra tem várias dicas, e elas são sorteadas a cada rodada.
 Para adicionar palavras, edite `js/palavras.js` no formato `"Palavra: dica1, dica2, dica3"`.
 
