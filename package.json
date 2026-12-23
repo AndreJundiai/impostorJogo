@@ -1,0 +1,17 @@
+{
+  "name": "impostor-jogo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Jogo do Impostor — HTML/CSS/JS puro, publicado no GitHub Pages.",
+  "scripts": {
+    "test": "node --test --test-force-exit --test-concurrency=1 tests/*.test.cjs",
+    "test:dados": "node --test tests/dados.test.cjs",
+    "test:local": "node --test tests/local.test.cjs",
+    "test:online": "node --test --test-force-exit tests/online.test.cjs",
+    "start": "node tests/servidor.cjs"
+  },
+  "devDependencies": {
+    "peer": "^1.0.2",
+    "peerjs": "1.5.4"
+  }
+}

@@ -78,9 +78,9 @@ window.CATEGORIAS = [
   {
     id: "objetos", nome: "Objetos", icone: "🧸",
     palavras: [
-      "Guarda-chuva: chuva, abre, fecha", "Celular: tela, toque, bateria", "Escova de dentes: manhã, cerdas, pia",
+      "Guarda-chuva: molhado, abre, fecha", "Celular: tela, toque, bateria", "Escova de dentes: manhã, cerdas, pia",
       "Espelho: reflexo, vaidade, quebrar", "Relógio: tempo, ponteiro, pulso", "Óculos: lentes, rosto, enxergar",
-      "Tesoura: corte, lâmina, papel", "Vela: chama, aniversário, cera", "Chave: porta, segredo, chaveiro",
+      "Tesoura: corte, lâmina, papel", "Vela: chama, aniversário, cera", "Chave: porta, segredo, fechadura",
       "Travesseiro: cama, sonho, macio", "Mochila: costas, escola, alça", "Garrafa: tampa, líquido, vidro",
       "Lanterna: escuro, pilha, feixe", "Martelo: prego, bater, ferramenta", "Vassoura: chão, bruxa, cabo",
       "Controle remoto: sofá, botão, sumiço", "Caneta: tinta, escrever, tampa", "Cadeira: sentar, pernas, mesa",
@@ -134,10 +134,10 @@ window.CATEGORIAS = [
       "Metrô: subterrâneo, estação, trilho", "Navio: oceano, âncora, cruzeiro", "Helicóptero: hélice, resgate, pairar",
       "Moto: capacete, duas rodas, ronco", "Trem: trilhos, vagão, apito", "Foguete: lançamento, espaço, contagem",
       "Carro: volante, garagem, gasolina", "Táxi: amarelo, bandeirada, corrida", "Balão de ar quente: fogo, cesto, flutuar",
-      "Submarino: fundo, periscópio, oceano", "Patinete: elétrico, calçada, aluguel", "Caminhão: carga, estrada, pesado",
+      "Bonde: trilho, elétrico, ladeira", "Patinete: elétrico, calçada, aluguel", "Caminhão: carga, estrada, pesado",
       "Ambulância: sirene, urgência, maca", "Teleférico: cabo, montanha, vista", "Jet ski: água, velocidade, guidão",
       "Canoa: remo, rio, estreita", "Trator: campo, lento, arado", "Carroça: cavalo, madeira, antiga",
-      "Skate: rodinhas, manobra, prancha", "Limusine: longa, luxo, motorista", "Tanque de guerra: canhão, esteira, exército",
+      "Motor home: casa, viagem, estrada", "Limusine: longa, luxo, motorista", "Tanque de guerra: canhão, esteira, exército",
       "Disco voador: alienígena, luz, mistério", "Gôndola: Veneza, remador, canal", "Jangada: Nordeste, vela, pescador"
     ]
   },
@@ -202,7 +202,7 @@ window.CATEGORIAS = [
       "Vestido de noiva: branco, véu, casamento", "Capacete: proteção, cabeça, moto", "Luva: mão, frio, dedos",
       "Cachecol: pescoço, inverno, lã", "Óculos de sol: proteção, estilo, lentes escuras", "Salto alto: elegante, dor, altura",
       "Boné: aba, cabeça, sol", "Jaqueta de couro: rock, moto, estilo", "Uniforme escolar: escola, igual, camiseta",
-      "Avental: cozinha, frente, sujeira", "Mochila: costas, alças, escola", "Coroa: rei, ouro, joias",
+      "Avental: cozinha, frente, sujeira", "Gorro: cabeça, inverno, lã", "Coroa: rei, ouro, joias",
       "Fantasia: carnaval, personagem, disfarce", "Bota: cano, chuva, couro", "Anel: dedo, joia, compromisso",
       "Cinto: fivela, calça, cintura", "Peruca: cabelo falso, disfarce, cor", "Sunga: praia, piscina, pequena"
     ]
@@ -210,7 +210,7 @@ window.CATEGORIAS = [
   {
     id: "bebidas", nome: "Bebidas", icone: "🥤",
     palavras: [
-      "Café: manhã, cafeína, xícara", "Caipirinha: limão, Brasil, açúcar", "Chá: folhas, quente, calmante",
+      "Café: manhã, acordar, xícara", "Caipirinha: limão, Brasil, açúcar", "Chá: folhas, quente, calmante",
       "Refrigerante: gás, gelado, lata", "Suco de laranja: vitamina, fruta, café da manhã", "Água de coco: praia, natural, canudo",
       "Chocolate quente: inverno, cremoso, caneca", "Vinho: uva, taça, adega", "Cerveja: espuma, gelada, bar",
       "Leite: vaca, branco, criança", "Chimarrão: Sul, cuia, erva", "Milkshake: canudo, sorvete, lanchonete",
@@ -227,7 +227,7 @@ window.CATEGORIAS = [
       "Notebook: portátil, teclado, bateria", "Podcast: áudio, episódio, conversa", "Meme: engraçado, internet, viral",
       "Carregador: tomada, bateria, cabo", "Realidade virtual: óculos, imersão, mundo", "Satélite: órbita, sinal, espaço",
       "Pen drive: arquivos, USB, pequeno", "Influenciador: seguidores, publi, stories", "Live: ao vivo, transmissão, chat",
-      "Vírus de computador: ameaça, antivírus, invasão", "Figurinha de WhatsApp: mensagem, engraçado, grupo", "GPS: rota, mapa, satélite"
+      "Vírus de computador: ameaça, hacker, invasão", "Figurinha de WhatsApp: mensagem, engraçado, grupo", "GPS: rota, mapa, satélite"
     ]
   },
   {
@@ -237,7 +237,7 @@ window.CATEGORIAS = [
       "Pipa: vento, linha, céu", "Dominó: peças, pontos, mesa", "Baralho: cartas, naipe, embaralhar",
       "Quebra-cabeça: peças, montar, paciência", "Bingo: números, cartela, sorteio", "Pião: girar, corda, chão",
       "Bolinha de gude: vidro, buraco, colecionar", "Cabo de guerra: corda, força, times", "Batata quente: passar, música, queimar",
-      "Mímica: gestos, silêncio, adivinhar", "Dama: tabuleiro, peças, comer", "Videogame: controle, fase, joystick",
+      "Mímica: gestos, silêncio, adivinhar", "Dama: tabuleiro, peças, comer", "Pega-varetas: palitos, cores, mão firme",
       "Pular corda: pulo, ritmo, cantiga", "Stop: letra, categorias, rápido", "Verdade ou desafio: segredo, coragem, garrafa",
       "Caça ao tesouro: mapa, pistas, prêmio", "Cadeira musical: música, sentar, eliminação", "Jogo da velha: X, bolinha, três"
     ]
@@ -249,8 +249,8 @@ window.CATEGORIAS = [
       "Iara: rio, canto, sereia", "Boto cor-de-rosa: rio, festa, encanto", "Lobisomem: lua cheia, uivo, transformação",
       "Dragão: fogo, asas, escamas", "Unicórnio: chifre, arco-íris, mágico", "Vampiro: sangue, noite, caixão",
       "Fada: asas, varinha, pequena", "Bruxa: vassoura, caldeirão, feitiço", "Fantasma: lençol, assombração, invisível",
-      "Zumbi: morto-vivo, cérebro, lento", "Sereia: mar, cauda, canto", "Gênio da lâmpada: desejos, lâmpada, três",
-      "Papai Noel: trenó, presentes, barba", "Fada do dente: dente, moeda, travesseiro", "Coelho da Páscoa: ovos, orelhas, chocolate",
+      "Zumbi: morto-vivo, cérebro, lento", "Sereia: mar, cauda, canto", "Gênio da lâmpada: desejos, esfregar, três",
+      "Papai Noel: trenó, presentes, barba", "Fada do dente: banguela, moeda, travesseiro", "Coelho da Páscoa: ovos, orelhas, chocolate",
       "Duende: pequeno, travesso, floresta", "Alienígena: espaço, verde, nave", "Múmia: faixas, Egito, sarcófago", "Cuca: jacaré, cantiga, sono"
     ]
   },
@@ -260,9 +260,33 @@ window.CATEGORIAS = [
       "Cozinha: fogão, panelas, cheiro", "Banheiro: chuveiro, privada, espelho", "Quarto: cama, guarda-roupa, descanso",
       "Sala: sofá, televisão, visita", "Varanda: vista, ar livre, rede", "Garagem: carro, portão, bagunça",
       "Sótão: poeira, escada, guardados", "Porão: escuro, subterrâneo, medo", "Quintal: grama, cachorro, varal",
-      "Lavanderia: tanque, varal, máquina", "Escritório: mesa, computador, trabalho", "Piscina: água, verão, mergulho",
+      "Hall de entrada: porta, tapete, chegada", "Escritório: mesa, computador, trabalho", "Banheira: espuma, relaxar, água quente",
       "Jardim: flores, terra, regador", "Lareira: fogo, inverno, lenha", "Closet: roupas, organização, cabides",
       "Churrasqueira: carvão, fumaça, domingo", "Casa na árvore: tábuas, criança, galho", "Despensa: mantimentos, prateleira, estoque"
+    ]
+  },
+  {
+    id: "escola", nome: "Escola e Escritório", icone: "✏️",
+    palavras: [
+      "Lápis: grafite, apontar, madeira", "Borracha: apagar, erro, macia", "Caderno: folhas, pauta, espiral",
+      "Apontador: ponta, lâmina, lixinho", "Estojo: zíper, canetas, organizar", "Régua: centímetros, reta, medir",
+      "Clipe: metal, prender, folhas", "Prova: nota, nervoso, questões", "Recreio: intervalo, lanche, pátio",
+      "Quadro-negro: giz, apagador, sala", "Globo terrestre: mapa, girar, países", "Boletim: notas, bimestre, pais",
+      "Reunião: chefe, pauta, atrasado", "Crachá: nome, empresa, pescoço", "Calendário: dias, meses, feriado",
+      "Lembrete adesivo: amarelo, colar, recado", "Cola na prova: escondido, resposta, risco", "Excursão: ônibus, passeio, turma",
+      "Merenda: lanche, cantina, fila", "Grampeador: metal, papel, prender"
+    ]
+  },
+  {
+    id: "hobbies", nome: "Hobbies e Lazer", icone: "🎨",
+    palavras: [
+      "Pescaria: anzol, isca, paciência", "Jardinagem: vaso, terra, regar", "Crochê: agulha, linha, vovó",
+      "Tricô: lã, agulhas, cachecol", "Leitura: livro, sofá, páginas", "Pintura em tela: pincel, tinta, cavalete",
+      "Origami: papel, dobrar, Japão", "Trilha: mato, mochila, caminhada", "Palavras cruzadas: jornal, letras, dicas",
+      "Ioga: tapete, respiração, alongar", "Meditação: silêncio, calma, olhos fechados", "Dança de salão: par, passos, ritmo",
+      "Maratona de séries: sofá, episódio, pipoca", "Piquenique: toalha, cesta, parque", "Mergulho: máscara, cilindro, peixes",
+      "Bordado: agulha, linha, desenho", "Aeromodelismo: avião, controle, miniatura", "Blocos de montar: peças, construir, criança",
+      "Sudoku: números, grade, lógica", "Observar estrelas: telescópio, noite, céu"
     ]
   }
 ];
